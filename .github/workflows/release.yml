@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: CGO_ENABLED=0 go test ./...
+
+      - name: Build
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version "$ver" --file-version "$ver"
+          mkdir dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
+            -ldflags "-H=windowsgui -s -w -X main.version=$GITHUB_REF_NAME" \
+            -o "dist/veil_${ver}_windows_amd64.exe" .
+          cd dist && sha256sum veil_*.exe > SHA256SUMS && cat SHA256SUMS
+
+      # Sign the checksums: installed copies take only signed updates.
+      - name: Sign
+        env:
+          GUNIM_SIGN_KEY: ${{ secrets.GUNIM_SIGN_KEY }}
+        run: go run github.com/marrasen/gunim/tools/gunimsign dist/SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Veil $GITHUB_REF_NAME" --notes-file .github/release-notes.md

@@ -1,0 +1,137 @@
+# Veil
+
+A torrent app for Windows that can reach the internet only through Mullvad VPN.
+
+Veil carries its own WireGuard connection inside the app, in a user-space
+network stack. The torrent engine is given no other network, so if the VPN
+drops, downloads stop: there is no other route to fall back to. Nothing
+changes in Windows' networking (no adapter, no driver, no admin rights), and
+the rest of the computer uses the internet as usual.
+
+You need a [Mullvad VPN](https://mullvad.net) account. Veil isn't made by or
+affiliated with Mullvad.
+
+## For friends: setting up
+
+1. Download `veil_…_windows_amd64.exe` from the
+   [latest release](https://github.com/marrasen/veil/releases/latest) and run it.
+   It installs itself for your Windows user only (no admin rights), in
+   `%LOCALAPPDATA%\Programs\veil`, with a Start menu shortcut. Windows may warn
+   about an unknown publisher the first time, because the program isn't code-signed.
+2. Type your Mullvad account number and press **Log in**. Veil adds this
+   computer to the account as a device with its own key, like the Mullvad app.
+   If the account already has five devices, Veil lists them so you can remove one.
+   (Rather not hand over the number? "Use a WireGuard file instead" takes a file
+   from mullvad.net → WireGuard configuration.)
+3. Pick a download folder, then press Connect.
+4. Paste magnet links or drop `.torrent` files.
+
+The account number and key are stored encrypted under your Windows login
+(DPAPI), in `%APPDATA%\Veil`.
+
+## Everyday use
+
+- **Location**: the pin button under the switch opens a list of countries and
+  cities, with search. Veil picks a server there, a fresh one each time it
+  connects, and reconnects straight away when you change it.
+- **Download folders**: the folder button next to **Add** picks where new
+  downloads go. Add more folders from the same menu, such as a USB or network drive.
+  Each download stays in the folder it was added to; the folder button on a row shows it.
+- **Tray**: closing the window keeps Veil running in the tray. The shield is
+  green when protected, amber when connecting and red when off. Click it to open the window; its menu turns the VPN on or off or quits Veil.
+  Veil tells you when a download finishes. Starting Veil again just
+  brings up the running one.
+
+- **Updates**: with *Keep Veil up to date* ticked in the installer, Veil looks
+  for new releases on GitHub a minute after it starts and every four hours.
+  It looks **through the VPN only**, so it finds them while the VPN is on.
+  A new release is put in place for the next start, and the tray menu offers
+  *Restart to update*. Veil runs an update only if it is signed with the
+  project's release key.
+- **Uninstall**: from Windows Settings → Apps → Installed apps, like any program.
+- **Torrent links**: on the *Browse through Veil* page, **Open torrent links in Veil**
+  makes Windows hand magnet links and `.torrent` files to Veil. This is for your
+  Windows user only; no admin rights needed. If you once chose another torrent app for them,
+  Windows keeps that choice. The page then offers a button to Default apps so you can pick Veil.
+  Links that arrive while the VPN is off wait, and are added once it connects.
+
+Before the first connection, Veil talks to `api.mullvad.net` directly for
+logging in and the server list. After that, refreshing the server list goes through the VPN.
+
+## Browsing through Veil
+
+While Veil runs, it offers a SOCKS5 proxy on `127.0.0.1:1080` that goes
+through the same VPN connection. **Browse through Veil…** at the bottom of the
+main window walks through the setup and ticks off live checks: that traffic
+from `mullvadbrowser.exe` arrives (Veil asks Windows which program opened each
+connection), and that the browser hands website names to the proxy instead of
+looking them up through your internet provider. In Mullvad Browser (or Firefox):
+
+1. ≡ → Settings → Privacy and security → Connection and software security → **Configure proxy**.
+2. **Manual proxy configuration**: SOCKS Host `127.0.0.1`, Port `1080`, **SOCKS v5**.
+   Leave the HTTP and HTTPS proxy fields empty.
+3. Tick **Proxy DNS when using SOCKS v5**.
+4. Open https://am.i.mullvad.net. It should say you're using Mullvad.
+
+When the VPN is off or Veil is closed, pages don't load at all. They never go
+out directly. Only programs on this computer can use the proxy.
+
+## How it stays private
+
+| Way out | What Veil does |
+| --- | --- |
+| Peer connections (TCP) | Library's own sockets off; a dialer and listener inside the tunnel instead |
+| uTP and DHT (UDP) | One UDP socket inside the tunnel |
+| Trackers, metadata, web seeds | Dialers and sockets from the tunnel, no proxy |
+| DNS, from any code | `tunnel.GuardDNS` replaces the process resolver; with no tunnel, lookups fail |
+| UPnP / NAT-PMP | Off (they talk to the home router) |
+| Local peer discovery | Off (it multicasts on the home network) |
+| WebTorrent / WebRTC | Off (own sockets, ICE) |
+| Update checks, and any other HTTP from Go's default client | `tunnel.GuardHTTP` makes the default transport dial through the tunnel; with no tunnel, requests fail |
+| Mullvad API, before the first connection | Direct to `api.mullvad.net`, only for logging in and the first server list |
+
+## Checking it
+
+`veilcheck` downloads a legal test torrent (Big Buck Bunny) through the tunnel
+and then lists every socket the process holds on the real network. Only
+WireGuard's own UDP sockets may be there.
+
+```sh
+go run ./cmd/veilcheck -config mullvad.conf -for 60s
+```
+
+## Building
+
+```sh
+CGO_ENABLED=0 go build -ldflags -H=windowsgui -o Veil.exe .
+CGO_ENABLED=0 go test ./...
+```
+
+A build without a version runs as it is, with no installer and no updates.
+`winres/` holds the icon and manifest built into the program
+(`rsrc_windows_amd64.syso`); after changing the icon:
+
+```sh
+go run ./tools/genicon winres/icon.png
+go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64
+```
+
+### Releasing
+
+Push a tag such as `v0.2.0`. The release workflow tests, builds
+`veil_0.2.0_windows_amd64.exe`, writes `SHA256SUMS`, signs it with the
+`GUNIM_SIGN_KEY` secret ([gunimsign](https://github.com/marrasen/gunim/tree/main/tools/gunimsign)),
+and publishes the release. Installed copies take it as their next update.
+
+## Known limits
+
+- Mullvad forwards no ports, so others can't connect in; downloads work, seeding is limited.
+- Windows Firewall may ask once about network access for WireGuard's UDP socket. Either answer works.
+- IPv4 only inside the tunnel.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Veil uses
+[anacrolix/torrent](https://github.com/anacrolix/torrent) (MPL-2.0),
+[wireguard-go](https://git.zx2c4.com/wireguard-go) (MIT) and
+[gunim](https://github.com/marrasen/gunim) (Apache-2.0).
