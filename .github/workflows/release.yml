@@ -34,7 +34,10 @@ jobs:
           cd dist && sha256sum veil_*.exe > SHA256SUMS && cat SHA256SUMS
 
       # Sign the checksums: installed copies take only signed updates.
+      # In PowerShell: Git Bash rewrites a value starting with "/", as a
+      # base64 key may, into a Windows path before Go sees it.
       - name: Sign
+        shell: pwsh
         env:
           GUNIM_SIGN_KEY: ${{ secrets.GUNIM_SIGN_KEY }}
         run: go run github.com/marrasen/gunim/tools/gunimsign dist/SHA256SUMS
