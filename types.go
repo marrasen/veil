@@ -79,6 +79,38 @@ type (
 		Folder  string
 		// Proxy is where the browser proxy listens, or "".
 		Proxy string
+		// KeepTorrentFiles mirrors the setting, for the menu's tick.
+		KeepTorrentFiles bool
+		// Net is what the status bar shows.
+		Net NetState
+	}
+
+	// NetState is how the browser proxy and the torrent network stand,
+	// for the status bar.
+	NetState struct {
+		// Proxy is where the SOCKS5 proxy listens, or "" if it couldn't
+		// start on ProxyPort.
+		Proxy     string
+		ProxyPort int
+		// ProxyOpen is the connections open through it, and ProxyDown and
+		// ProxyUp their bytes a second, in and out.
+		ProxyOpen          int
+		ProxyDown, ProxyUp float64
+		// ProxyTotal is the bytes both ways since Veil started, and
+		// ProxyServed and ProxyFailed the requests that connected and
+		// those that didn't.
+		ProxyTotal               int64
+		ProxyServed, ProxyFailed int64
+
+		// Torrents says the torrent engine runs.
+		Torrents bool
+		// DHTNodes is the nodes the DHT knows; Peers the peers connected
+		// over every download, and Connecting the connections tried.
+		DHTNodes, Peers, Connecting int
+		// Down and Up are torrent data a second; DownTotal and UpTotal
+		// since the VPN connected.
+		Down, Up           float64
+		DownTotal, UpTotal int64
 	}
 
 	// RemoveState is what the remove dialog asks about.
@@ -133,6 +165,8 @@ type (
 	FilterServers  struct{ Text string }
 	PickLocation   struct{ Location string }
 	QuitVeil       struct{}
+	CloseWindow    struct{}
+	KeepTorrents   struct{ On bool }
 	OpenURL        struct{ URL string }
 	RegisterLinks  struct{}
 )
@@ -170,6 +204,8 @@ func init() {
 	gunim.RegisterType[FilterServers]("veil.filterservers")
 	gunim.RegisterType[PickLocation]("veil.picklocation")
 	gunim.RegisterType[QuitVeil]("veil.quit")
+	gunim.RegisterType[CloseWindow]("veil.closewindow")
+	gunim.RegisterType[KeepTorrents]("veil.keeptorrents")
 	gunim.RegisterType[OpenURL]("veil.openurl")
 	gunim.RegisterType[RegisterLinks]("veil.registerlinks")
 	gunim.RegisterType[LinksState]("veil.links")
@@ -218,6 +254,7 @@ var (
 	faintInk       = theme.Foreground("veil.faint", color.NRGBA{R: 0x8b, G: 0x91, B: 0x9b, A: 0xff})
 	goodInk        = theme.Foreground("veil.good", color.NRGBA{R: 0x2f, G: 0xb3, B: 0x6b, A: 0xff})
 	badInk         = theme.Foreground("veil.bad", color.NRGBA{R: 0xe5, G: 0x48, B: 0x4d, A: 0xff})
+	warnInk        = theme.Foreground("veil.warn", color.NRGBA{R: 0xe0, G: 0xa1, B: 0x2b, A: 0xff})
 	smallText      = theme.FontSize("veil.small", 12)
 	titleText      = theme.FontSize("veil.title", 26)
 )

@@ -8,23 +8,26 @@ import (
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/icon"
 	"github.com/marrasen/gunim/input"
+	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
 
 	"github.com/marrasen/veil/engine"
 )
 
-// mainView is the window after setup: the VPN's state, a field for
-// magnet links, and the downloads.
+// mainView is the window after setup: the menu bar, the VPN's state, a
+// field for magnet links, the downloads, and the status bar.
 type mainView struct {
 	*widget.Flex
+	bar *widget.Menubar
+	// picks are what each menu's items send, as last shown.
+	picks   [][]gunim.Intent
 	vpn     *widget.StatusSwitch
 	exit    *widget.Label
 	magnet  *widget.TextField
 	list    *widget.List
 	empty   *widget.Fold
 	notice  *widget.Label
-	folder  *widget.Link
-	proxy   *widget.Link
+	status  *statusBar
 	add     *widget.Button
 	openBtn *widget.Button
 	place   *widget.Button
@@ -42,6 +45,13 @@ func registerMain(w *gunim.Window) {
 
 func buildMain(MainState) *mainView {
 	v := &mainView{}
+	v.bar = widget.NewMenubar()
+	v.bar.OnPick = func(menu, item int, _ *gunim.UI) gunim.Intent {
+		if menu < len(v.picks) && item < len(v.picks[menu]) {
+			return v.picks[menu][item]
+		}
+		return nil
+	}
 	shield := widget.NewIcon(icon.ShieldCheck, "")
 	name := widget.NewLabel("Veil")
 	name.Size = widget.HeadingSize
@@ -125,24 +135,13 @@ func buildMain(MainState) *mainView {
 		return FilesDropped{Paths: d.Paths}
 	}
 
-	v.folder = widget.NewLink("")
-	v.folder.OnClick = func(*gunim.UI) gunim.Intent { return RevealTorrent{Dir: v.cur} }
-	again := widget.NewButton("Set up again")
-	again.Ghost, again.Small = true, true
-	again.OnClick = widget.Sends(SetUpAgain{})
-	folderIcon := widget.NewIcon(icon.FolderOpen, "")
-	spacer2 := widget.NewSpacer()
-	v.proxy = widget.NewLink("")
-	v.proxy.OnClick = widget.Sends(OpenBrowserSetup{})
-	globe := widget.NewIcon(icon.Globe, "")
-	foot := widget.Row(folderIcon, v.folder, spacer2, globe, v.proxy, again).Grow(spacer2, 1)
-	foot.Cross = widget.CrossCenter
-
-	col := widget.Column(head, exitRow, addRow, v.notice, drop, foot).Grow(drop, 1)
+	col := widget.Column(head, exitRow, addRow, v.notice, drop).Grow(drop, 1)
 	col.Cross = widget.CrossStretch
-	v.Flex = widget.Column(widget.NewPad(col))
+	body := widget.NewPad(col)
+	v.status = newStatusBar()
+	v.Flex = widget.Column(v.bar, body, widget.NewDivider(), v.status).Grow(body, 1)
 	v.Flex.Cross = widget.CrossStretch
-	v.Flex.Grow(v.Flex.Children()[0], 1)
+	v.Flex.Gap = theme.Fixed[float32](0)
 	return v
 }
 
@@ -177,11 +176,8 @@ func (v *mainView) show(s MainState, u *gunim.UI) {
 	v.notice.Text = s.Notice
 	v.place.Label = s.Location
 	v.showFolders(s)
-	if s.Proxy != "" {
-		v.proxy.Text = "Browse through Veil…"
-	} else {
-		v.proxy.Text = "Browser proxy off"
-	}
+	v.showMenus(s)
+	v.status.show(s.Net, s.VPN)
 	v.empty.SetOpen(len(s.Torrents) == 0, u)
 	widget.Sync(v.list, u, s.Torrents,
 		func(t engine.Status) widget.Key { return widget.Key(t.Hash) },
@@ -210,7 +206,136 @@ func (v *mainView) showFolders(s MainState) {
 	)
 	v.folders.SetItems(items)
 	v.folders.Label = name
-	v.folder.Text = s.Folder
+}
+
+// showMenus fills the menu bar. It leaves an open menu as it is, since
+// a pick names its item by where it was when the menu opened.
+func (v *mainView) showMenus(s MainState) {
+	if v.bar.IsOpen() {
+		return
+	}
+	connected := s.VPN == PhaseDone
+	type entry struct {
+		item widget.MenuItem
+		send gunim.Intent
+	}
+	menus := []struct {
+		title   string
+		entries []entry
+	}{
+		{"&File", []entry{
+			{widget.MenuItem{Label: "&Open .torrent file…", Icon: icon.FileUp, Disabled: !connected}, ChooseTorrents{}},
+			{widget.MenuItem{Label: "&Add a download folder…", Icon: icon.FolderPlus}, AddFolder{}},
+			{widget.MenuItem{Label: "&Close window", Hint: "Keeps downloading", Icon: icon.X, Break: true}, CloseWindow{}},
+			{widget.MenuItem{Label: "&Quit Veil", Hint: "Stops everything", Icon: icon.Power}, QuitVeil{}},
+		}},
+		{"&Settings", []entry{
+			{widget.MenuItem{Label: "&Location…", Icon: icon.MapPin}, OpenServers{}},
+			{widget.MenuItem{Label: "&Browser proxy and torrent links…", Icon: icon.Globe}, OpenBrowserSetup{}},
+			{widget.MenuItem{Label: "&Delete .torrent files once added", Checked: !s.KeepTorrentFiles, Break: true}, KeepTorrents{On: !s.KeepTorrentFiles}},
+			{widget.MenuItem{Label: "Mullvad account and &setup…", Icon: icon.Settings, Break: true}, SetUpAgain{}},
+		}},
+		{"&Help", []entry{
+			{widget.MenuItem{Label: "Your &Mullvad account", Icon: icon.ExternalLink}, OpenMullvad{}},
+			{widget.MenuItem{Label: "Veil on &GitHub", Icon: icon.ExternalLink}, OpenURL{URL: "https://github.com/marrasen/veil"}},
+		}},
+	}
+	v.bar.Menus = v.bar.Menus[:0]
+	v.picks = v.picks[:0]
+	for _, m := range menus {
+		bm := widget.BarMenu{Title: m.title}
+		var sends []gunim.Intent
+		for _, e := range m.entries {
+			bm.Items = append(bm.Items, e.item)
+			sends = append(sends, e.send)
+		}
+		v.bar.Menus = append(v.bar.Menus, bm)
+		v.picks = append(v.picks, sends)
+	}
+}
+
+// statusBar is the strip along the bottom: how the browser proxy and the
+// torrent network stand.
+type statusBar struct {
+	*widget.Pad
+	proxyIcon   *widget.Icon
+	proxy       *widget.Link
+	proxyStats  *widget.Label
+	proxyTip    *widget.Tooltip
+	torrentIcon *widget.Icon
+	torrents    *widget.Label
+	torStats    *widget.Label
+	torTip      *widget.Tooltip
+}
+
+func newStatusBar() *statusBar {
+	b := &statusBar{}
+	b.proxyIcon = widget.NewIcon(icon.Globe, "")
+	b.proxy = widget.NewLink("")
+	b.proxy.Size = smallText
+	b.proxy.OnClick = widget.Sends(OpenBrowserSetup{})
+	b.proxyStats = statusLabel()
+	b.torrentIcon = widget.NewIcon(icon.Share2, "")
+	b.torrents = widget.NewLabel("Torrents")
+	b.torrents.Size, b.torrents.NoWrap = smallText, true
+	b.torStats = statusLabel()
+	split := &widget.Divider{Axis: widget.Vertical}
+	spacer := widget.NewSpacer()
+	b.proxyTip = widget.NewTooltip(b.proxyStats, "")
+	b.torTip = widget.NewTooltip(b.torStats, "")
+	row := widget.Row(b.proxyIcon, b.proxy, b.proxyTip, split, b.torrentIcon, b.torrents, b.torTip, spacer).Grow(spacer, 1)
+	row.Align(split, widget.CrossStretch)
+	b.Pad = widget.NewPad(row)
+	b.Pad.Padding = theme.Fixed(geom.Insets{Top: 6, Right: 16, Bottom: 6, Left: 16})
+	return b
+}
+
+func statusLabel() *widget.Label {
+	l := widget.NewLabel("")
+	l.Size, l.Color = smallText, faintInk
+	l.Features = "tnum"
+	l.NoWrap, l.MaxLines = true, 1
+	return l
+}
+
+func (b *statusBar) show(n NetState, vpn Phase) {
+	switch {
+	case n.Proxy == "":
+		b.proxyIcon.Color = badInk
+		b.proxy.Text = "SOCKS5 off"
+		b.proxyStats.Text = fmt.Sprintf("port %d is taken by another program", n.ProxyPort)
+		b.proxyTip.Text = "The browser proxy couldn't start. Close the program using the port, then restart Veil."
+	case vpn != PhaseDone:
+		b.proxyIcon.Color = warnInk
+		b.proxy.Text = "SOCKS5 " + n.Proxy
+		b.proxyStats.Text = "refuses connections until the VPN is on"
+		b.proxyTip.Text = "While the VPN is off, a browser set to use Veil can't reach anything. Nothing goes out directly."
+	default:
+		b.proxyIcon.Color = goodInk
+		b.proxy.Text = "SOCKS5 " + n.Proxy
+		b.proxyStats.Text = fmt.Sprintf("%d open · ↓ %s ↑ %s", n.ProxyOpen, rate(n.ProxyDown), rate(n.ProxyUp))
+		b.proxyTip.Text = fmt.Sprintf("%s open through the VPN. Since Veil started: %s, %d refused, %s carried.",
+			plural(n.ProxyOpen, "connection", "connections"), plural(int(n.ProxyServed), "request", "requests"), n.ProxyFailed, size(n.ProxyTotal))
+	}
+	switch {
+	case !n.Torrents && vpn == PhaseWorking:
+		b.torrentIcon.Color = warnInk
+		b.torStats.Text = "waiting for the VPN"
+		b.torTip.Text = "The torrent engine starts once the VPN connects."
+	case !n.Torrents:
+		b.torrentIcon.Color = badInk
+		b.torStats.Text = "offline until the VPN is on"
+		b.torTip.Text = "The torrent engine runs only through the VPN. Nothing is sent while it is off."
+	default:
+		b.torrentIcon.Color = goodInk
+		if n.DHTNodes == 0 && n.Peers == 0 {
+			b.torrentIcon.Color = warnInk
+		}
+		b.torStats.Text = fmt.Sprintf("%s · %s · ↓ %s ↑ %s",
+			plural(n.DHTNodes, "DHT node", "DHT nodes"), plural(n.Peers, "peer", "peers"), rate(n.Down), rate(n.Up))
+		b.torTip.Text = fmt.Sprintf("Since the VPN connected: %s downloaded, %s uploaded. %s being tried.",
+			size(n.DownTotal), size(n.UpTotal), plural(n.Connecting, "peer connection", "peer connections"))
+	}
 }
 
 // torrentRow is one download in the list.
@@ -310,7 +435,7 @@ func eta(sec float64) string {
 // buildRemove asks before a download goes. The files stay.
 func buildRemove(s RemoveState) *widget.Dialog {
 	d := widget.NewDialog(fmt.Sprintf("Remove “%s”?", s.Name))
-	body := widget.NewLabel("Veil stops downloading and sharing it. What's already downloaded stays in your folder.")
+	body := widget.NewLabel("Veil stops downloading and sharing it, and forgets it: its torrent file, magnet link and progress records are deleted. What's already downloaded stays in your folder.")
 	body.LineHeight = 20
 	d.Body = body
 	d.Danger = true

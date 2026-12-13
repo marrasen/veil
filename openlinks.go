@@ -30,10 +30,17 @@ func linkArgs(args []string) []string {
 	return out
 }
 
+// pendingLink is a link handed over that waits for the VPN: a magnet
+// link, or Veil's copy of a .torrent file and the file it came from.
+type pendingLink struct {
+	link, original string
+}
+
 // takeLinks queues what was handed over. A .torrent file is copied at
 // once: a browser deletes its own copy when it closes.
 func (a *app) takeLinks(args []string) {
 	for _, l := range linkArgs(args) {
+		original := ""
 		if !strings.HasPrefix(strings.ToLower(l), "magnet:") {
 			b, err := os.ReadFile(l)
 			if err != nil || len(b) > 16<<20 {
@@ -49,9 +56,9 @@ func (a *app) takeLinks(args []string) {
 				a.notice = err.Error()
 				continue
 			}
-			l = p
+			original, l = l, p
 		}
-		a.pending = append(a.pending, l)
+		a.pending = append(a.pending, pendingLink{link: l, original: original})
 	}
 	a.addPending()
 }
@@ -66,13 +73,16 @@ func (a *app) addPending() {
 		return
 	}
 	var bad []string
-	for _, l := range a.pending {
+	for _, p := range a.pending {
 		var err error
-		if strings.HasPrefix(strings.ToLower(l), "magnet:") {
-			err = a.eng.AddMagnet(l, a.s.Folder)
+		if p.original == "" {
+			err = a.eng.AddMagnet(p.link, a.s.Folder)
 		} else {
-			err = a.eng.AddFile(l, a.s.Folder)
-			_ = os.Remove(l)
+			err = a.eng.AddFile(p.link, a.s.Folder)
+			_ = os.Remove(p.link)
+			if err == nil {
+				a.dropTorrentFile(p.original)
+			}
 		}
 		if err != nil {
 			bad = append(bad, err.Error())

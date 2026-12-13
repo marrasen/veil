@@ -37,10 +37,24 @@ The account number and key are stored encrypted under your Windows login
 - **Download folders**: the folder button next to **Add** picks where new
   downloads go. Add more folders from the same menu, such as a USB or network drive.
   Each download stays in the folder it was added to; the folder button on a row shows it.
+- **Menu bar**: *File* opens `.torrent` files, adds a download folder,
+  closes the window (Veil keeps downloading) or quits Veil (downloads and the
+  VPN stop, and nothing keeps running). *Settings* holds the location, the
+  browser proxy and torrent links, whether to delete `.torrent` files once added,
+  and the Mullvad account setup.
+- **Status bar**: along the bottom, the SOCKS5 proxy's address, open
+  connections and speed, and the torrent network's DHT nodes, peers and speed.
+  Hover over the figures for totals.
 - **Tray**: closing the window keeps Veil running in the tray. The shield is
   green when protected, amber when connecting and red when off. Click it to open the window; its menu turns the VPN on or off or quits Veil.
   Veil tells you when a download finishes. Starting Veil again just
   brings up the running one.
+- **Removing a download** keeps no history. Veil deletes its copy of the
+  torrent's metadata, the magnet link, the folder it went to and its record of
+  which pieces are done. Only the downloaded files stay. By default Veil also
+  deletes a `.torrent` file you add once it is added, since it keeps its own
+  copy while the download is listed; untick *Settings → Delete .torrent files once added*
+  to keep them.
 
 - **Updates**: with *Keep Veil up to date* ticked in the installer, Veil looks
   for new releases on GitHub a minute after it starts and every four hours.
@@ -61,8 +75,8 @@ logging in and the server list. After that, refreshing the server list goes thro
 ## Browsing through Veil
 
 While Veil runs, it offers a SOCKS5 proxy on `127.0.0.1:1080` that goes
-through the same VPN connection. **Browse through Veil…** at the bottom of the
-main window walks through the setup and ticks off live checks: that traffic
+through the same VPN connection. **Settings → Browser proxy and torrent links…**
+(or the SOCKS5 address in the status bar) walks through the setup and ticks off live checks: that traffic
 from `mullvadbrowser.exe` arrives (Veil asks Windows which program opened each
 connection), and that the browser hands website names to the proxy instead of
 looking them up through your internet provider. In Mullvad Browser (or Firefox):

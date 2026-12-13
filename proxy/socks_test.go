@@ -39,6 +39,11 @@ func TestConnectByName(t *testing.T) {
 	if asked != "example.invalid:80" {
 		t.Errorf("dialer asked for %q; the name must reach the tunnel unresolved", asked)
 	}
+	client.CloseIdleConnections()
+	st := s.Stats()
+	if st.Served != 1 || st.Failed != 0 || st.Up == 0 || st.Down < int64(len("hello through the tunnel")) {
+		t.Errorf("stats = %+v; want one served request with bytes both ways", st)
+	}
 }
 
 // With no tunnel, the browser gets an error, not a direct connection.
@@ -53,6 +58,9 @@ func TestNoTunnelRefuses(t *testing.T) {
 	_, err = client.Get("http://example.com/")
 	if err == nil || !strings.Contains(err.Error(), "unreachable") {
 		t.Fatalf("err = %v; want network unreachable", err)
+	}
+	if st := s.Stats(); st.Failed != 1 || st.Served != 0 {
+		t.Errorf("stats = %+v; want one failed request", st)
 	}
 }
 

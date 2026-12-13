@@ -75,7 +75,16 @@ type app struct {
 
 	serverFilter string
 	// pending are links handed over that wait for the VPN.
-	pending      []string
+	pending []pendingLink
+	// forgotten are downloads removed while no engine ran. An engine
+	// that was starting meanwhile may have picked them up, so it is
+	// told to remove them too.
+	forgotten []string
+	// net is what the status bar shows, and proxySeen the proxy's
+	// counters at proxyAt, to work out its rates.
+	net          NetState
+	proxySeen    proxy.Stats
+	proxyAt      time.Time
 	linksTried   bool
 	linksProblem string
 	toldTray     bool
@@ -99,6 +108,9 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	if err == nil {
 		defer stopSingle()
 	}
+	// Handed-over .torrent files that never got added, from a run that
+	// ended before the VPN connected: Veil keeps no such history.
+	_ = os.RemoveAll(filepath.Join(a.stateDir, "incoming"))
 
 	defer a.disconnect()
 	s, ok, err := settings.Load()
@@ -225,7 +237,7 @@ func (a *app) windowClosed() {
 	a.view = "main"
 	if !a.toldTray {
 		a.toldTray = true
-		_ = a.ga.TrayNotify("Veil keeps running", "Downloads go on in the background. Quit from the tray icon.")
+		_ = a.ga.TrayNotify("Veil keeps running", "Downloads go on in the background. To stop them, choose Quit Veil in the File menu or the tray icon's menu.")
 	}
 }
 
@@ -364,12 +376,7 @@ func (a *app) handle(in gunim.Intent) {
 		_ = a.c.Focus("remove")
 		return
 	case ConfirmRemove:
-		if a.eng != nil {
-			if err := a.eng.Remove(in.Hash, false); err != nil {
-				a.notice = err.Error()
-			}
-		}
-		a.shown = slices.DeleteFunc(a.shown, func(s engine.Status) bool { return s.Hash == in.Hash })
+		a.forget(in.Hash)
 	case CancelRemove:
 	case OpenBrowserSetup:
 		a.mount("browser")
@@ -392,6 +399,15 @@ func (a *app) handle(in gunim.Intent) {
 	case QuitVeil:
 		a.quit()
 		return
+	case CloseWindow:
+		if a.hasWindow() {
+			a.c.Close()
+			a.windowClosed()
+		}
+		return
+	case KeepTorrents:
+		a.s.KeepTorrentFiles = in.On
+		a.save()
 	default:
 		return
 	}
@@ -434,6 +450,7 @@ func (a *app) mainState() MainState {
 		VPN: a.vpn, Exit: a.exit, Problem: a.problem, Notice: a.notice,
 		Location: a.locationName(), Torrents: slices.Clone(a.shown),
 		Folders: slices.Clone(a.s.Folders), Folder: a.s.Folder, Proxy: a.proxyAddr,
+		KeepTorrentFiles: a.s.KeepTorrentFiles, Net: a.net,
 	}
 }
 
@@ -529,13 +546,41 @@ func (a *app) addFiles(paths []string) {
 		}
 		if err := a.eng.AddFile(p, a.s.Folder); err != nil {
 			bad = append(bad, filepath.Base(p)+" ("+err.Error()+")")
+			continue
 		}
+		a.dropTorrentFile(p)
 	}
 	if len(bad) > 0 {
 		a.notice = "Not added: " + strings.Join(bad, ", ")
 	} else {
 		a.notice = ""
 	}
+}
+
+// dropTorrentFile deletes a .torrent file once its download is added,
+// unless the user keeps them. Veil has its own copy by then.
+func (a *app) dropTorrentFile(path string) {
+	if !a.s.KeepTorrentFiles {
+		_ = os.Remove(path)
+	}
+}
+
+// forget removes a download and everything Veil keeps about it: its
+// metadata, its magnet link, its record of done pieces. What it
+// downloaded stays.
+func (a *app) forget(hash string) {
+	var err error
+	if a.eng != nil {
+		err = a.eng.Remove(hash, false)
+	} else {
+		err = engine.Forget(a.stateDir, hash)
+		a.forgotten = append(a.forgotten, hash)
+	}
+	if err != nil {
+		a.notice = "Removed, but something was left behind: " + err.Error()
+	}
+	delete(a.done, hash)
+	a.shown = slices.DeleteFunc(a.shown, func(s engine.Status) bool { return s.Hash == hash })
 }
 
 // Connecting.
@@ -650,6 +695,10 @@ func (a *app) connect() {
 				return
 			}
 			a.tun, a.eng = t, e
+			for _, h := range a.forgotten {
+				_ = e.Remove(h, false)
+			}
+			a.forgotten = nil
 			a.vpn, a.problem = PhaseDone, ""
 			a.exit = describeExit(exit)
 			a.setup.Phase = PhaseDone
@@ -734,30 +783,68 @@ func (a *app) disconnect() {
 // refresh shows the downloads as they stand, watches the tunnel, and
 // tells of downloads that finish.
 func (a *app) refresh() {
-	if a.view == "browser" {
+	if a.eng != nil {
+		a.shown = a.eng.Snapshot()
+		for _, t := range a.shown {
+			if !t.HaveInfo {
+				continue
+			}
+			was, known := a.done[t.Hash]
+			if t.Completed && known && !was {
+				_ = a.ga.TrayNotify("Downloaded", t.Name)
+			}
+			a.done[t.Hash] = t.Completed
+		}
+		if hs := a.tun.LastHandshake(); !hs.IsZero() && time.Since(hs) > 3*time.Minute {
+			a.problem = "The VPN server hasn't answered since " + hs.Format("15:04") + ". Downloads wait until it does; nothing is sent another way."
+		} else {
+			a.problem = ""
+		}
+		a.updateTray()
+	}
+	a.sampleNet()
+	if a.view == "main" || a.view == "browser" {
 		a.publish()
 	}
-	if a.eng == nil {
-		return
-	}
-	a.shown = a.eng.Snapshot()
-	for _, t := range a.shown {
-		if !t.HaveInfo {
-			continue
+}
+
+// sampleNet reads the figures the status bar shows.
+func (a *app) sampleNet() {
+	n := NetState{Proxy: a.proxyAddr, ProxyPort: a.s.ProxyPort}
+	if a.proxy != nil {
+		st := a.proxy.Stats()
+		now := time.Now()
+		n.ProxyOpen, n.ProxyTotal = st.Open, st.Up+st.Down
+		n.ProxyServed, n.ProxyFailed = st.Served, st.Failed
+		n.ProxyDown, n.ProxyUp = a.net.ProxyDown, a.net.ProxyUp
+		if dt := now.Sub(a.proxyAt).Seconds(); a.proxyAt.IsZero() || dt > 0.5 {
+			if !a.proxyAt.IsZero() {
+				n.ProxyDown = smoothRate(a.net.ProxyDown, float64(st.Down-a.proxySeen.Down)/dt)
+				n.ProxyUp = smoothRate(a.net.ProxyUp, float64(st.Up-a.proxySeen.Up)/dt)
+			}
+			a.proxySeen, a.proxyAt = st, now
 		}
-		was, known := a.done[t.Hash]
-		if t.Completed && known && !was {
-			_ = a.ga.TrayNotify("Downloaded", t.Name)
+	}
+	if a.eng != nil {
+		nw := a.eng.Network()
+		n.Torrents = true
+		n.DHTNodes, n.Peers, n.Connecting = nw.DHTNodes, nw.Peers, nw.Connecting
+		n.DownTotal, n.UpTotal = nw.Down, nw.Up
+		for _, t := range a.shown {
+			n.Down += t.DownRate
+			n.Up += t.UpRate
 		}
-		a.done[t.Hash] = t.Completed
 	}
-	if hs := a.tun.LastHandshake(); !hs.IsZero() && time.Since(hs) > 3*time.Minute {
-		a.problem = "The VPN server hasn't answered since " + hs.Format("15:04") + ". Downloads wait until it does; nothing is sent another way."
-	} else {
-		a.problem = ""
+	a.net = n
+}
+
+// smoothRate eases a rate towards its latest reading, so the figures
+// don't jump about every second. A rate under a byte a second shows as
+// none.
+func smoothRate(prev, now float64) float64 {
+	r := prev*0.6 + now*0.4
+	if r < 1 {
+		return 0
 	}
-	a.updateTray()
-	if a.view == "main" {
-		a.publish()
-	}
+	return r
 }

@@ -76,7 +76,8 @@ func New(t *tunnel.Tunnel, stateDir, oldDir string, port int) (*Engine, error) {
 	if err := os.MkdirAll(filepath.Join(stateDir, "torrents"), 0o700); err != nil {
 		return nil, err
 	}
-	pc, err := storage.NewDefaultPieceCompletionForDir(stateDir)
+	scrub(stateDir)
+	pc, err := storage.NewBoltPieceCompletion(stateDir)
 	if err != nil {
 		pc = storage.NewMapPieceCompletion()
 	}
@@ -222,6 +223,36 @@ func (e *Engine) Snapshot() []Status {
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
+}
+
+// Network is how the engine's network stands.
+type Network struct {
+	// DHTNodes is the nodes the DHT knows, and DHTGood those that
+	// answered lately.
+	DHTNodes, DHTGood int
+	// Peers is the peers connected, over every download, and Connecting
+	// the connections being tried.
+	Peers, Connecting int
+	// Down and Up are the bytes of torrent data received and sent since
+	// the engine started.
+	Down, Up int64
+}
+
+// Network reports how the engine's network stands.
+func (e *Engine) Network() Network {
+	var n Network
+	for _, s := range e.cl.DhtServers() {
+		if st, ok := s.Stats().(dht.ServerStats); ok {
+			n.DHTNodes += st.Nodes
+			n.DHTGood += st.GoodNodes
+		}
+	}
+	st := e.cl.Stats()
+	n.Peers = st.ActivePeers
+	n.Connecting = st.ActiveHalfOpenAttempts
+	n.Down = st.BytesReadUsefulData.Int64()
+	n.Up = st.BytesWrittenData.Int64()
+	return n
 }
 
 func smooth(prev, now float64) float64 {

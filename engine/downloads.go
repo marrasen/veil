@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ func (e *Engine) Close() {
 	}
 	e.mu.Unlock()
 	e.pc.Close()
+	scrub(e.stateDir)
 }
 
 // sharedCompletion lets every folder's storage use one record of done
@@ -58,10 +60,12 @@ func (e *Engine) AddMagnet(uri, dir string) error {
 	if err != nil {
 		return err
 	}
-	return e.add(spec, record{Dir: dir, Magnet: uri})
+	return e.add(spec, record{Dir: dir, Magnet: uri}, nil)
 }
 
-// AddFile starts a download from a .torrent file, into dir.
+// AddFile starts a download from a .torrent file, into dir. Veil keeps
+// its own copy of what the file holds, so the file itself is not needed
+// afterwards.
 func (e *Engine) AddFile(path, dir string) error {
 	mi, err := metainfo.LoadFromFile(path)
 	if err != nil {
@@ -71,10 +75,12 @@ func (e *Engine) AddFile(path, dir string) error {
 	if err != nil {
 		return err
 	}
-	return e.add(spec, record{Dir: dir})
+	return e.add(spec, record{Dir: dir}, mi)
 }
 
-func (e *Engine) add(spec *torrent.TorrentSpec, r record) error {
+// add starts a download. mi, when not nil, is its metadata, kept at once
+// so the download resumes on the next run.
+func (e *Engine) add(spec *torrent.TorrentSpec, r record, mi *metainfo.MetaInfo) error {
 	if r.Dir == "" {
 		return errors.New("no folder to download into")
 	}
@@ -97,12 +103,32 @@ func (e *Engine) add(spec *torrent.TorrentSpec, r record) error {
 	}
 	e.mu.Lock()
 	e.records[t.InfoHash()] = r
-	e.mu.Unlock()
 	if b, err := json.Marshal(r); err == nil {
 		_ = os.WriteFile(e.recordPath(t.InfoHash()), b, 0o600)
 	}
+	if mi != nil {
+		e.keepMeta(t.InfoHash(), mi)
+	}
+	e.mu.Unlock()
 	e.start(t)
 	return nil
+}
+
+// keepMeta saves a download's metadata, unless it is saved already. The
+// caller holds e.mu, and has checked the download is still listed.
+func (e *Engine) keepMeta(h metainfo.Hash, mi *metainfo.MetaInfo) {
+	path := e.metaPath(h)
+	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return
+	}
+	err = mi.Write(f)
+	if f.Close() != nil || err != nil {
+		_ = os.Remove(path)
+	}
 }
 
 // start downloads everything once the torrent's metadata is in, and
@@ -111,18 +137,18 @@ func (e *Engine) start(t *torrent.Torrent) {
 	go func() {
 		select {
 		case <-t.GotInfo():
+		case <-t.Closed():
+			return
 		case <-e.cl.Closed():
 			return
 		}
 		t.DownloadAll()
-		path := e.metaPath(t.InfoHash())
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
 		mi := t.Metainfo()
-		if f, err := os.Create(path); err == nil {
-			_ = mi.Write(f)
-			f.Close()
+		// Removed meanwhile, it leaves nothing behind.
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if _, ok := e.records[t.InfoHash()]; ok {
+			e.keepMeta(t.InfoHash(), &mi)
 		}
 	}()
 }
@@ -150,7 +176,7 @@ func (e *Engine) resume() {
 		meta := filepath.Join(e.stateDir, "torrents", hex+".torrent")
 		if mi, err := metainfo.LoadFromFile(meta); err == nil {
 			if spec, err := torrent.TorrentSpecFromMetaInfoErr(mi); err == nil {
-				_ = e.add(spec, r)
+				_ = e.add(spec, r, nil)
 			}
 		} else if r.Magnet != "" {
 			_ = e.AddMagnet(r.Magnet, r.Dir)
@@ -165,31 +191,63 @@ func (e *Engine) resume() {
 	}
 }
 
-// Remove stops a download and forgets it. With deleteFiles it also
-// deletes what it downloaded.
+// Remove stops a download and forgets it: its metadata, the magnet link
+// it came from, the folder it went to and its record of done pieces all
+// go. Only what it downloaded stays, unless deleteFiles deletes that too.
 func (e *Engine) Remove(hash string, deleteFiles bool) error {
 	var h metainfo.Hash
 	if err := h.FromHexString(hash); err != nil {
 		return err
 	}
-	t, ok := e.cl.Torrent(h)
-	if !ok {
-		return nil
-	}
 	var name string
-	if t.Info() != nil {
-		name = t.Name()
+	t, ok := e.cl.Torrent(h)
+	if ok {
+		if t.Info() != nil {
+			name = t.Name()
+		}
+		t.Drop()
 	}
-	t.Drop()
-	_ = os.Remove(e.metaPath(h))
-	_ = os.Remove(e.recordPath(h))
 	e.mu.Lock()
 	r := e.records[h]
 	delete(e.last, h)
 	delete(e.records, h)
 	e.mu.Unlock()
-	if deleteFiles && name != "" && r.Dir != "" && !strings.ContainsAny(name, `/\`) && name != "." && name != ".." {
-		return os.RemoveAll(filepath.Join(r.Dir, name))
+	err := forgetFiles(e.stateDir, h)
+	if d, ok := e.pc.(storage.PieceCompletionTorrentDeleter); ok {
+		err = errors.Join(err, d.DeleteTorrent(h))
 	}
-	return nil
+	if deleteFiles && name != "" && r.Dir != "" && !strings.ContainsAny(name, `/\`) && name != "." && name != ".." {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(r.Dir, name)))
+	}
+	return err
+}
+
+// Forget removes what Veil keeps about a download while no engine runs,
+// as Remove does: the downloaded files stay.
+func Forget(stateDir, hash string) error {
+	var h metainfo.Hash
+	if err := h.FromHexString(hash); err != nil {
+		return err
+	}
+	err := forgetFiles(stateDir, h)
+	if pc, perr := storage.NewBoltPieceCompletion(stateDir); perr == nil {
+		if d, ok := pc.(storage.PieceCompletionTorrentDeleter); ok {
+			err = errors.Join(err, d.DeleteTorrent(h))
+		}
+		err = errors.Join(err, pc.Close())
+	}
+	scrub(stateDir)
+	return err
+}
+
+// forgetFiles deletes a download's metadata and record.
+func forgetFiles(stateDir string, h metainfo.Hash) error {
+	var err error
+	for _, ext := range []string{".torrent", ".json"} {
+		p := filepath.Join(stateDir, "torrents", h.HexString()+ext)
+		if rerr := os.Remove(p); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return err
 }

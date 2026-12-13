@@ -65,6 +65,11 @@ type Settings struct {
 	// ProxyPort where the browser proxy listens on 127.0.0.1.
 	Port      int `json:"port"`
 	ProxyPort int `json:"proxy_port"`
+
+	// KeepTorrentFiles leaves a .torrent file where it was once Veil has
+	// added it. Unset, Veil deletes the file: it keeps its own copy for
+	// as long as the download is listed.
+	KeepTorrentFiles bool `json:"keep_torrent_files,omitempty"`
 }
 
 // DefaultProxyPort is SOCKS's usual port.

@@ -34,6 +34,29 @@ type Server struct {
 	conns map[net.Conn]struct{}
 
 	observe atomic.Pointer[func(Request)]
+
+	// Counters for Stats.
+	open, served, failed, up, down atomic.Int64
+}
+
+// Stats is how much the proxy has carried since it started.
+type Stats struct {
+	// Open is the connections carrying data now.
+	Open int
+	// Served and Failed count the requests that connected and those
+	// that didn't.
+	Served, Failed int64
+	// Up is the bytes sent from programs out through the tunnel, and
+	// Down the bytes that came back.
+	Up, Down int64
+}
+
+// Stats reports the proxy's counters.
+func (s *Server) Stats() Stats {
+	return Stats{
+		Open: int(s.open.Load()), Served: s.served.Load(), Failed: s.failed.Load(),
+		Up: s.up.Load(), Down: s.down.Load(),
+	}
 }
 
 // Request is one connection asked of the proxy.
@@ -150,9 +173,11 @@ func (s *Server) serve(c net.Conn) {
 		case isRefused(err):
 			code = repRefused
 		}
+		s.failed.Add(1)
 		reply(c, code)
 		return
 	}
+	s.served.Add(1)
 	s.track(up, true)
 	defer s.track(up, false)
 	defer up.Close()
@@ -160,7 +185,9 @@ func (s *Server) serve(c net.Conn) {
 		return
 	}
 	_ = c.SetDeadline(time.Time{})
-	pipe(c, up)
+	s.open.Add(1)
+	defer s.open.Add(-1)
+	pipe(c, up, &s.down, &s.up)
 }
 
 // ErrNoTunnel is what a Dialer returns while the VPN is down.
@@ -269,11 +296,12 @@ func reply(c net.Conn, code byte) error {
 	return err
 }
 
-// pipe copies both ways until both sides are done.
-func pipe(a, b net.Conn) {
+// pipe copies both ways until both sides are done, adding what goes to a
+// to toA and what goes to b to toB.
+func pipe(a, b net.Conn, toA, toB *atomic.Int64) {
 	done := make(chan struct{}, 2)
-	cp := func(dst, src net.Conn) {
-		io.Copy(dst, src)
+	cp := func(dst, src net.Conn, n *atomic.Int64) {
+		io.Copy(dst, counter{src, n})
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			cw.CloseWrite()
 		} else {
@@ -281,8 +309,20 @@ func pipe(a, b net.Conn) {
 		}
 		done <- struct{}{}
 	}
-	go cp(a, b)
-	go cp(b, a)
+	go cp(a, b, toA)
+	go cp(b, a, toB)
 	<-done
 	<-done
+}
+
+// counter is a reader that adds what it reads to n.
+type counter struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (c counter) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	c.n.Add(int64(k))
+	return k, err
 }
