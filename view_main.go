@@ -276,6 +276,8 @@ func (v *mainView) showMenus(s MainState) {
 		{"&Help", []entry{
 			{widget.MenuItem{Label: "Your &Mullvad account", Icon: icon.ExternalLink}, OpenMullvad{}},
 			{widget.MenuItem{Label: "Veil on &GitHub", Icon: icon.ExternalLink}, OpenURL{URL: "https://github.com/marrasen/veil"}},
+			{widget.MenuItem{Label: "Check for &updates…", Icon: icon.RefreshCw, Break: true}, CheckUpdates{}},
+			{widget.MenuItem{Label: "&About Veil…", Icon: icon.Info}, ShowAboutVeil{}},
 		}},
 	}
 	v.bar.Menus = v.bar.Menus[:0]

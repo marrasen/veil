@@ -478,6 +478,10 @@ func (a *app) handle(in gunim.Intent) {
 	case QuitVeil:
 		a.quit()
 		return
+	case ShowAboutVeil:
+		a.showAbout()
+	case CheckUpdates:
+		a.checkUpdates()
 	case CloseWindow:
 		if a.hasWindow() {
 			a.c.Close()

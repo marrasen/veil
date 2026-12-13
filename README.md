@@ -75,7 +75,9 @@ The account number and key are stored encrypted under your Windows login
   It looks **through the VPN only**, so it finds them while the VPN is on.
   A new release is put in place for the next start, and the tray menu offers
   *Restart to update*. Veil runs an update only if it is signed with the
-  project's release key.
+  project's release key. *Help → Check for updates…* checks now, also through
+  the VPN only, and offers a newer release to update and restart into.
+  *Help → About Veil…* shows the version and what each release changed.
 - **Uninstall**: from Windows Settings → Apps → Installed apps, like any program.
 - **Torrent links**: on the *Browse through Veil* page, **Open torrent links in Veil**
   makes Windows hand magnet links and `.torrent` files to Veil. This is for your
