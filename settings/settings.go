@@ -70,6 +70,12 @@ type Settings struct {
 	// added it. Unset, Veil deletes the file: it keeps its own copy for
 	// as long as the download is listed.
 	KeepTorrentFiles bool `json:"keep_torrent_files,omitempty"`
+	// Staging, when set, is where downloads go while they download.
+	// Each moves to its folder once complete.
+	Staging string `json:"staging,omitempty"`
+	// IgnoreClipboard stops Veil offering magnet links it finds on the
+	// clipboard when its window comes to the front.
+	IgnoreClipboard bool `json:"ignore_clipboard,omitempty"`
 }
 
 // DefaultProxyPort is SOCKS's usual port.

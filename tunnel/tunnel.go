@@ -145,7 +145,11 @@ type Exit struct {
 // request came from. It fails if the tunnel carries no traffic.
 func (t *Tunnel) Check(ctx context.Context) (Exit, error) {
 	var e Exit
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://am.i.mullvad.net/json", nil)
+	url := "https://am.i.mullvad.net/json"
+	if t.cfg.CheckURL != "" {
+		url = t.cfg.CheckURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return e, err
 	}

@@ -37,6 +37,9 @@ type Config struct {
 	// Name is a label for the server, from the file name or the comment
 	// Mullvad puts at the top, such as "se-got-wg-001". It may be empty.
 	Name string
+	// CheckURL, when set, is asked in place of am.i.mullvad.net. Only
+	// the fake VPN of package fakevpn sets it; a file never does.
+	CheckURL string
 }
 
 // MullvadDNS is the DNS server Mullvad runs inside every tunnel.

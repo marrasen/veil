@@ -82,7 +82,7 @@ func run(configPath string, runFor time.Duration) error {
 		return err
 	}
 	defer e.Close()
-	if err := e.AddMagnet(testMagnet, dir+"/data"); err != nil {
+	if err := e.AddMagnet(testMagnet, engine.Target{Dir: dir + "/data"}); err != nil {
 		return err
 	}
 

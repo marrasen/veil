@@ -34,9 +34,23 @@ The account number and key are stored encrypted under your Windows login
 - **Location**: the pin button under the switch opens a list of countries and
   cities, with search. Veil picks a server there, a fresh one each time it
   connects, and reconnects straight away when you change it.
-- **Download folders**: the folder button next to **Add** picks where new
-  downloads go. Add more folders from the same menu, such as a USB or network drive.
+- **Adding a download**: opening a `.torrent` file, pasting a magnet link, or
+  having one on the clipboard when Veil's window comes to the front opens a
+  dialog. It says what the download is and asks which download folder it goes
+  to; **Add a folder…** there adds another on the spot. A clipboard link is
+  offered once. Turn that off with *Settings → Offer magnet links on the clipboard*.
+  Added while the VPN is off, a download waits and starts once it connects.
+- **Download folders**: the folder button next to **Add** picks the folder the
+  dialog suggests. Add more folders from the same menu, such as a USB or network drive.
   Each download stays in the folder it was added to; the folder button on a row shows it.
+- **Staging folder**: with *Settings → Staging folder…* set, downloads land there
+  while they download and move to their folder once complete. Across drives,
+  Veil copies the files and then deletes them from the staging folder.
+- **Details**: click a download for its speed over the last three minutes and
+  its files, each with how much of it is done.
+- **Pause and resume**: the pause button on a download, or on its details page.
+  A paused download neither downloads nor shares, and stays paused when Veil
+  starts again.
 - **Menu bar**: *File* opens `.torrent` files, adds a download folder,
   closes the window (Veil keeps downloading) or quits Veil (downloads and the
   VPN stop, and nothing keeps running). *Settings* holds the location, the
@@ -113,6 +127,24 @@ WireGuard's own UDP sockets may be there.
 ```sh
 go run ./cmd/veilcheck -config mullvad.conf -for 60s
 ```
+
+## Testing without Mullvad
+
+`-fakevpn` connects to a fake VPN inside the process instead of Mullvad. It
+runs a WireGuard server on the loopback address, and Veil's tunnel connects to
+it through the same code as to Mullvad. Behind it is a small fake internet that
+never reaches the real one: the exit check, a DNS server that knows no names,
+and a seeder sharing a sample download at 4 MB/s. Veil logs the sample's magnet
+link; pass it on the command line to see the add dialog. `-fakeadd` adds the
+sample straight away, and `-view details` opens its details page.
+
+```sh
+go run . -fakevpn -fakeadd
+```
+
+The `fakevpn` package's tests download through it, so `go test ./...` covers
+the tunnel, the torrent engine, the staging folder, pausing and removal
+end to end.
 
 ## Building
 

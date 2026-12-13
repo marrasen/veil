@@ -29,8 +29,15 @@ func (a *app) openWindow() error {
 	registerMain(w)
 	registerBrowser(w)
 	registerServers(w)
+	registerAdd(w)
+	registerDetails(w)
 	a.c = w.Client()
-	return a.c.Mount(gunim.Root, gunim.ID(a.view), a.view, a.state(a.view))
+	if err := a.c.Mount(gunim.Root, gunim.ID(a.view), a.view, a.state(a.view)); err != nil {
+		return err
+	}
+	a.offerShown = 0
+	a.showOffer()
+	return nil
 }
 
 // trayLook is what the tray shows, so it is set again only on a change.

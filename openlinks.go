@@ -1,12 +1,11 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/marrasen/veil/engine"
 	"github.com/marrasen/veil/links"
 )
 
@@ -30,37 +29,23 @@ func linkArgs(args []string) []string {
 	return out
 }
 
-// pendingLink is a link handed over that waits for the VPN: a magnet
-// link, or Veil's copy of a .torrent file and the file it came from.
+// pendingLink is a download the user said yes to that waits for the
+// VPN: a magnet link, or Veil's copy of a .torrent file and the file it
+// came from, and the folder it goes to.
 type pendingLink struct {
 	link, original string
+	hash, dir      string
 }
 
-// takeLinks queues what was handed over. A .torrent file is copied at
-// once: a browser deletes its own copy when it closes.
+// takeLinks offers what was handed over.
 func (a *app) takeLinks(args []string) {
 	for _, l := range linkArgs(args) {
-		original := ""
-		if !strings.HasPrefix(strings.ToLower(l), "magnet:") {
-			b, err := os.ReadFile(l)
-			if err != nil || len(b) > 16<<20 {
-				a.notice = "Couldn't read " + filepath.Base(l)
-				continue
-			}
-			dir := filepath.Join(a.stateDir, "incoming")
-			_ = os.MkdirAll(dir, 0o700)
-			var id [8]byte
-			_, _ = rand.Read(id[:])
-			p := filepath.Join(dir, hex.EncodeToString(id[:])+".torrent")
-			if err := os.WriteFile(p, b, 0o600); err != nil {
-				a.notice = err.Error()
-				continue
-			}
-			original, l = l, p
+		if strings.HasPrefix(strings.ToLower(l), "magnet:") {
+			a.offerMagnet(l)
+		} else {
+			a.offerFile(l)
 		}
-		a.pending = append(a.pending, pendingLink{link: l, original: original})
 	}
-	a.addPending()
 }
 
 // addPending adds what waits, once the engine runs.
@@ -74,11 +59,12 @@ func (a *app) addPending() {
 	}
 	var bad []string
 	for _, p := range a.pending {
+		to := engine.Target{Dir: p.dir, Staging: a.s.Staging}
 		var err error
 		if p.original == "" {
-			err = a.eng.AddMagnet(p.link, a.s.Folder)
+			err = a.eng.AddMagnet(p.link, to)
 		} else {
-			err = a.eng.AddFile(p.link, a.s.Folder)
+			err = a.eng.AddFile(p.link, to)
 			_ = os.Remove(p.link)
 			if err == nil {
 				a.dropTorrentFile(p.original)

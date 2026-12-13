@@ -32,14 +32,23 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
-
-	"github.com/marrasen/veil/tunnel"
 )
+
+// Network is where the engine gets every socket: the tunnel, in Veil. A
+// *tunnel.Tunnel is one.
+type Network interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+	ListenUDP(port int) (net.PacketConn, error)
+	ListenTCP(port int) (net.Listener, error)
+	LookupHost(ctx context.Context, host string) ([]string, error)
+	// IPv4 is the engine's own address on the network.
+	IPv4() net.IP
+}
 
 // Engine is a torrent client that talks only through a tunnel.
 type Engine struct {
 	cl       *torrent.Client
-	tun      *tunnel.Tunnel
+	tun      Network
 	stateDir string
 	// oldDir is where downloads of an earlier Veil, which had one
 	// folder, are.
@@ -48,17 +57,36 @@ type Engine struct {
 	// so the download folders hold only the downloads.
 	pc storage.PieceCompletion
 
+	// conns is how many peers a download may connect to while it runs.
+	conns int
+
 	mu      sync.Mutex
 	last    map[metainfo.Hash]sample
 	stores  map[string]storage.ClientImplCloser
 	records map[metainfo.Hash]record
+	// moving holds downloads taken out of the client while their files
+	// move from the staging folder, as they last stood; problems says
+	// why a download's files couldn't move.
+	moving   map[metainfo.Hash]Status
+	problems map[metainfo.Hash]string
 }
 
 // record is what Veil keeps about a download to start it again on the
-// next run: where it goes, and the magnet link it came from, if any.
+// next run: where it goes, where it downloads until it is complete, the
+// magnet link it came from, if any, and whether it is paused.
 type record struct {
-	Dir    string `json:"dir"`
-	Magnet string `json:"magnet,omitempty"`
+	Dir     string `json:"dir"`
+	Staging string `json:"staging,omitempty"`
+	Magnet  string `json:"magnet,omitempty"`
+	Paused  bool   `json:"paused,omitempty"`
+}
+
+// where is the folder the download's files are in now.
+func (r record) where() string {
+	if r.Staging != "" {
+		return r.Staging
+	}
+	return r.Dir
 }
 
 type sample struct {
@@ -72,7 +100,7 @@ type sample struct {
 // Each download goes to the folder it was added with. oldDir is where an
 // earlier Veil put every download. port is the port inside the tunnel to
 // take peer connections on; Mullvad forwards none, so it matters little.
-func New(t *tunnel.Tunnel, stateDir, oldDir string, port int) (*Engine, error) {
+func New(t Network, stateDir, oldDir string, port int) (*Engine, error) {
 	if err := os.MkdirAll(filepath.Join(stateDir, "torrents"), 0o700); err != nil {
 		return nil, err
 	}
@@ -122,15 +150,16 @@ func New(t *tunnel.Tunnel, stateDir, oldDir string, port int) (*Engine, error) {
 		cl.AddListener(l)
 	}
 
-	e := &Engine{cl: cl, tun: t, stateDir: stateDir, oldDir: oldDir, pc: pc,
-		last: map[metainfo.Hash]sample{}, stores: map[string]storage.ClientImplCloser{}, records: map[metainfo.Hash]record{}}
+	e := &Engine{cl: cl, tun: t, stateDir: stateDir, oldDir: oldDir, pc: pc, conns: cfg.EstablishedConnsPerTorrent,
+		last: map[metainfo.Hash]sample{}, stores: map[string]storage.ClientImplCloser{}, records: map[metainfo.Hash]record{},
+		moving: map[metainfo.Hash]Status{}, problems: map[metainfo.Hash]string{}}
 	e.resume()
 	return e, nil
 }
 
 // bootstrap looks the DHT's well-known starting nodes up through the
 // tunnel.
-func bootstrap(t *tunnel.Tunnel) ([]dht.Addr, error) {
+func bootstrap(t Network) ([]dht.Addr, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var addrs []dht.Addr
@@ -169,9 +198,16 @@ type Status struct {
 	Peers     int
 	Seeding   bool
 	Completed bool
-	// Dir is the folder it downloads into, and Path the file or folder
-	// it makes there, once its name is known.
-	Dir, Path string
+	// Paused says the user paused it: it neither downloads nor shares.
+	Paused bool
+	// Moving says its files are on their way from the staging folder to
+	// Dir. Problem says why they couldn't move, if they couldn't.
+	Moving  bool
+	Problem string
+	// Dir is the folder it goes in. Staging, until the download is
+	// complete and moved, is the folder it downloads in. Path is the
+	// file or folder it makes, where it is now, once its name is known.
+	Dir, Staging, Path string
 }
 
 // Progress is how far the download is, from 0 to 1.
@@ -191,21 +227,11 @@ func (e *Engine) Snapshot() []Status {
 	var out []Status
 	for _, t := range e.cl.Torrents() {
 		h := t.InfoHash()
+		if _, ok := e.moving[h]; ok {
+			continue
+		}
+		s := e.statusOf(t)
 		st := t.Stats()
-		s := Status{Hash: h.HexString(), Name: t.Name(), Peers: st.ActivePeers, Dir: e.records[h].Dir}
-		if s.Name == "" {
-			s.Name = h.HexString()
-		}
-		if t.Info() != nil {
-			s.HaveInfo = true
-			s.Size = t.Length()
-			s.Done = t.BytesCompleted()
-			s.Completed = s.Done == s.Size
-			s.Seeding = t.Seeding()
-			if s.Dir != "" && !strings.ContainsAny(t.Name(), `/\`) {
-				s.Path = filepath.Join(s.Dir, t.Name())
-			}
-		}
 		down := st.BytesReadUsefulData.Int64()
 		up := st.BytesWrittenData.Int64()
 		if prev, ok := e.last[h]; ok {
@@ -221,12 +247,67 @@ func (e *Engine) Snapshot() []Status {
 		}
 		out = append(out, s)
 	}
+	for _, s := range e.moving {
+		out = append(out, s)
+	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
 }
 
-// Network is how the engine's network stands.
-type Network struct {
+// statusOf is how t stands, without its rates. The caller holds e.mu.
+func (e *Engine) statusOf(t *torrent.Torrent) Status {
+	h := t.InfoHash()
+	r := e.records[h]
+	s := Status{Hash: h.HexString(), Name: t.Name(), Peers: t.Stats().ActivePeers,
+		Dir: r.Dir, Staging: r.Staging, Paused: r.Paused, Problem: e.problems[h]}
+	if s.Name == "" {
+		s.Name = h.HexString()
+	}
+	if t.Info() != nil {
+		s.HaveInfo = true
+		s.Size = t.Length()
+		s.Done = t.BytesCompleted()
+		s.Completed = s.Done == s.Size
+		s.Seeding = t.Seeding()
+		if w := r.where(); w != "" && safeName(t.Name()) {
+			s.Path = filepath.Join(w, t.Name())
+		}
+	}
+	return s
+}
+
+// safeName says a torrent's name is one file or folder name, safe to
+// join to a folder.
+func safeName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+}
+
+// File is one file of a download.
+type File struct {
+	// Path is where it is inside the download, with / between folders.
+	Path       string
+	Size, Done int64
+}
+
+// Files lists a download's files, once its metadata is in.
+func (e *Engine) Files(hash string) []File {
+	var h metainfo.Hash
+	if h.FromHexString(hash) != nil {
+		return nil
+	}
+	t, ok := e.cl.Torrent(h)
+	if !ok || t.Info() == nil {
+		return nil
+	}
+	var out []File
+	for _, f := range t.Files() {
+		out = append(out, File{Path: f.DisplayPath(), Size: f.Length(), Done: f.BytesCompleted()})
+	}
+	return out
+}
+
+// NetStats is how the engine's network stands.
+type NetStats struct {
 	// DHTNodes is the nodes the DHT knows, and DHTGood those that
 	// answered lately.
 	DHTNodes, DHTGood int
@@ -238,9 +319,9 @@ type Network struct {
 	Down, Up int64
 }
 
-// Network reports how the engine's network stands.
-func (e *Engine) Network() Network {
-	var n Network
+// NetStats reports how the engine's network stands.
+func (e *Engine) NetStats() NetStats {
+	var n NetStats
 	for _, s := range e.cl.DhtServers() {
 		if st, ok := s.Stats().(dht.ServerStats); ok {
 			n.DHTNodes += st.Nodes
@@ -256,6 +337,9 @@ func (e *Engine) Network() Network {
 }
 
 func smooth(prev, now float64) float64 {
+	if now < 0 {
+		now = 0
+	}
 	if prev == 0 {
 		return now
 	}

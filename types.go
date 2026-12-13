@@ -79,8 +79,11 @@ type (
 		Folder  string
 		// Proxy is where the browser proxy listens, or "".
 		Proxy string
-		// KeepTorrentFiles mirrors the setting, for the menu's tick.
+		// KeepTorrentFiles, Staging and WatchClipboard mirror the
+		// settings, for the menus.
 		KeepTorrentFiles bool
+		Staging          string
+		WatchClipboard   bool
 		// Net is what the status bar shows.
 		Net NetState
 	}
@@ -167,6 +170,9 @@ type (
 	QuitVeil       struct{}
 	CloseWindow    struct{}
 	KeepTorrents   struct{ On bool }
+	WatchClipboard struct{ On bool }
+	ChooseStaging  struct{}
+	ClearStaging   struct{}
 	OpenURL        struct{ URL string }
 	RegisterLinks  struct{}
 )
@@ -206,6 +212,9 @@ func init() {
 	gunim.RegisterType[QuitVeil]("veil.quit")
 	gunim.RegisterType[CloseWindow]("veil.closewindow")
 	gunim.RegisterType[KeepTorrents]("veil.keeptorrents")
+	gunim.RegisterType[WatchClipboard]("veil.watchclipboard")
+	gunim.RegisterType[ChooseStaging]("veil.choosestaging")
+	gunim.RegisterType[ClearStaging]("veil.clearstaging")
 	gunim.RegisterType[OpenURL]("veil.openurl")
 	gunim.RegisterType[RegisterLinks]("veil.registerlinks")
 	gunim.RegisterType[LinksState]("veil.links")

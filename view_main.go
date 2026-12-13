@@ -12,6 +12,7 @@ import (
 	"github.com/marrasen/gunim/widget"
 
 	"github.com/marrasen/veil/engine"
+	"github.com/marrasen/veil/settings"
 )
 
 // mainView is the window after setup: the menu bar, the VPN's state, a
@@ -36,6 +37,38 @@ type mainView struct {
 	// the menu lists, as last shown.
 	cur     string
 	choices []string
+	// clip is the clipboard's text when last looked at, so a magnet link
+	// on it is offered once.
+	clip        string
+	clipChecked bool
+}
+
+// CatchKey hears the window come to the front with nothing focused, and
+// Handle with something focused: then Veil looks for a magnet link on
+// the clipboard.
+func (v *mainView) CatchKey(e input.Event, u *gunim.UI) bool {
+	if _, ok := e.(input.WindowFocusGained); ok {
+		v.checkClipboard(u)
+	}
+	return false
+}
+
+func (v *mainView) Handle(e input.Event, u *gunim.UI) bool {
+	if _, ok := e.(input.WindowFocusGained); ok {
+		v.checkClipboard(u)
+	}
+	return false
+}
+
+func (v *mainView) checkClipboard(u *gunim.UI) {
+	text := strings.TrimSpace(u.Clipboard())
+	if text == v.clip {
+		return
+	}
+	v.clip = text
+	if strings.HasPrefix(strings.ToLower(text), "magnet:?") && !strings.ContainsAny(text, " \n") {
+		u.Send(v, ClipboardMagnet{URI: text})
+	}
 }
 
 func registerMain(w *gunim.Window) {
@@ -114,6 +147,7 @@ func buildMain(MainState) *mainView {
 	v.notice.Size, v.notice.Fades = smallText, true
 
 	v.list = widget.NewList()
+	v.list.OnActivate = func(k widget.Key, _ *gunim.UI) gunim.Intent { return OpenDetails{Hash: string(k)} }
 	emptyText := widget.NewLabel("Nothing downloading yet. Paste a magnet link above, or drop .torrent files anywhere here.")
 	emptyText.Color = faintInk
 	emptyText.Align = 1
@@ -170,8 +204,10 @@ func (v *mainView) show(s MainState, u *gunim.UI) {
 	default:
 		v.exit.Text, v.exit.Color = "Veil is offline. Turn the switch on to connect.", faintInk
 	}
-	connected := s.VPN == PhaseDone
-	v.magnet.Disabled, v.add.Disabled, v.openBtn.Disabled = !connected, !connected, !connected
+	if !v.clipChecked && s.WatchClipboard && u != nil {
+		v.clipChecked = true
+		v.checkClipboard(u)
+	}
 
 	v.notice.Text = s.Notice
 	v.place.Label = s.Location
@@ -214,7 +250,6 @@ func (v *mainView) showMenus(s MainState) {
 	if v.bar.IsOpen() {
 		return
 	}
-	connected := s.VPN == PhaseDone
 	type entry struct {
 		item widget.MenuItem
 		send gunim.Intent
@@ -224,7 +259,7 @@ func (v *mainView) showMenus(s MainState) {
 		entries []entry
 	}{
 		{"&File", []entry{
-			{widget.MenuItem{Label: "&Open .torrent file…", Icon: icon.FileUp, Disabled: !connected}, ChooseTorrents{}},
+			{widget.MenuItem{Label: "&Open .torrent file…", Icon: icon.FileUp}, ChooseTorrents{}},
 			{widget.MenuItem{Label: "&Add a download folder…", Icon: icon.FolderPlus}, AddFolder{}},
 			{widget.MenuItem{Label: "&Close window", Hint: "Keeps downloading", Icon: icon.X, Break: true}, CloseWindow{}},
 			{widget.MenuItem{Label: "&Quit Veil", Hint: "Stops everything", Icon: icon.Power}, QuitVeil{}},
@@ -232,7 +267,10 @@ func (v *mainView) showMenus(s MainState) {
 		{"&Settings", []entry{
 			{widget.MenuItem{Label: "&Location…", Icon: icon.MapPin}, OpenServers{}},
 			{widget.MenuItem{Label: "&Browser proxy and torrent links…", Icon: icon.Globe}, OpenBrowserSetup{}},
+			{widget.MenuItem{Label: "&Staging folder…", Hint: stagingHint(s.Staging), Icon: icon.FolderInput, Break: true}, ChooseStaging{}},
+			{widget.MenuItem{Label: "Download straight to the &folder", Disabled: s.Staging == ""}, ClearStaging{}},
 			{widget.MenuItem{Label: "&Delete .torrent files once added", Checked: !s.KeepTorrentFiles, Break: true}, KeepTorrents{On: !s.KeepTorrentFiles}},
+			{widget.MenuItem{Label: "Offer magnet links on the &clipboard", Checked: s.WatchClipboard}, WatchClipboard{On: !s.WatchClipboard}},
 			{widget.MenuItem{Label: "Mullvad account and &setup…", Icon: icon.Settings, Break: true}, SetUpAgain{}},
 		}},
 		{"&Help", []entry{
@@ -252,6 +290,14 @@ func (v *mainView) showMenus(s MainState) {
 		v.bar.Menus = append(v.bar.Menus, bm)
 		v.picks = append(v.picks, sends)
 	}
+}
+
+// stagingHint names the staging folder, for its menu item.
+func stagingHint(path string) string {
+	if path == "" {
+		return "Off"
+	}
+	return settings.FolderName(path)
 }
 
 // statusBar is the strip along the bottom: how the browser proxy and the
@@ -341,9 +387,11 @@ func (b *statusBar) show(n NetState, vpn Phase) {
 // torrentRow is one download in the list.
 type torrentRow struct {
 	*widget.Card
-	name  *widget.Label
-	stats *widget.Label
-	bar   *widget.ProgressBar
+	name   *widget.Label
+	stats  *widget.Label
+	bar    *widget.ProgressBar
+	pause  *widget.IconButton
+	paused bool
 	// path is the download's file or folder, and dir the folder it
 	// goes in.
 	path, dir string
@@ -358,7 +406,9 @@ func newTorrentRow(t engine.Status) *torrentRow {
 	reveal.OnClick = func(*gunim.UI) gunim.Intent { return RevealTorrent{Path: r.path, Dir: r.dir} }
 	remove := widget.NewIconButton(icon.Trash2, "Remove")
 	remove.OnClick = func(*gunim.UI) gunim.Intent { return AskRemove{Hash: t.Hash, Name: r.name.Text} }
-	top := widget.Row(r.name, reveal, remove).Grow(r.name, 1)
+	r.pause = widget.NewIconButton(icon.Pause, "Pause")
+	r.pause.OnClick = func(*gunim.UI) gunim.Intent { return PauseTorrent{Hash: t.Hash, On: !r.paused} }
+	top := widget.Row(r.name, r.pause, reveal, remove).Grow(r.name, 1)
 	top.Cross = widget.CrossCenter
 	col := widget.Column(top, r.bar, r.stats)
 	col.Cross = widget.CrossStretch
@@ -370,12 +420,32 @@ func newTorrentRow(t engine.Status) *torrentRow {
 func (r *torrentRow) set(t engine.Status, u *gunim.UI) {
 	r.name.Text = t.Name
 	r.path, r.dir = t.Path, t.Dir
-	r.bar.Indeterminate = !t.HaveInfo
+	r.bar.Indeterminate = !t.HaveInfo && !t.Paused
 	r.bar.SetValue(float32(t.Progress()), u)
 	r.stats.Text = describe(t)
+	r.stats.Color = faintInk
+	if t.Problem != "" {
+		r.stats.Color = badInk
+	}
+	r.paused = t.Paused
+	r.pause.Icon, r.pause.Tooltip = icon.Pause, "Pause"
+	if t.Paused {
+		r.pause.Icon, r.pause.Tooltip = icon.Play, "Resume"
+	}
+	r.pause.Disabled = t.Moving
 }
 
 func describe(t engine.Status) string {
+	switch {
+	case t.Problem != "":
+		return t.Problem
+	case t.Moving:
+		return "Complete · moving to " + t.Dir + "…"
+	case t.Paused && !t.HaveInfo:
+		return "Paused · waiting for the torrent's details"
+	case t.Paused:
+		return fmt.Sprintf("Paused · %.0f%% · %s of %s", t.Progress()*100, size(t.Done), size(t.Size))
+	}
 	peers := plural(t.Peers, "peer", "peers")
 	if !t.HaveInfo {
 		return "Finding the torrent's details from other peers… · " + peers

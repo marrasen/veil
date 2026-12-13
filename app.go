@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/driver"
 	"github.com/marrasen/gunim/single"
@@ -74,8 +75,23 @@ type app struct {
 	browsers  browserLog
 
 	serverFilter string
-	// pending are links handed over that wait for the VPN.
+	// pending are downloads the user said yes to that wait for the VPN.
 	pending []pendingLink
+	// offers are downloads waiting for the user's answer, offerSeq
+	// numbers them, and offerShown is the one whose dialog is open, or 0.
+	offers     []offer
+	offerSeq   int
+	offerShown int
+	// clipSeen is the magnet link last found on the clipboard, offered
+	// once.
+	clipSeen string
+	// detail is the download the details page shows, and history each
+	// download's speeds, sampled at histAt.
+	detail  string
+	history map[string]*speedLog
+	histAt  time.Time
+	// fake is the fake VPN, with -fakevpn.
+	fake *fakeVPN
 	// forgotten are downloads removed while no engine ran. An engine
 	// that was starting meanwhile may have picked them up, so it is
 	// told to remove them too.
@@ -96,7 +112,7 @@ func (a *app) hasWindow() bool { return a.c != (gunim.Client{}) }
 func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
-	a := &app{ctx: ctx, quit: quit, ga: ga, events: make(chan func(*app), 64), done: map[string]bool{}}
+	a := &app{ctx: ctx, quit: quit, ga: ga, events: make(chan func(*app), 64), done: map[string]bool{}, history: map[string]*speedLog{}}
 	a.stateDir, _ = settings.Dir()
 
 	// One Veil at a time: a second one started hands over and ends, and
@@ -121,6 +137,14 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	if devStep >= 0 {
 		ok = false
 	}
+	if fakeVPNFlag {
+		f, err := startFakeVPN(a.stateDir)
+		if err != nil {
+			return err
+		}
+		defer f.close()
+		a.fake, ok = f, true
+	}
 	a.relays = loadRelays(a.stateDir)
 	a.startProxy()
 	defer func() {
@@ -139,8 +163,11 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 		case "browser", "servers":
 			a.view = devView
 		}
-		if devView == "" {
+		if devView == "" || devView == "details" {
 			a.connect()
+		}
+		if a.fake != nil && fakeAddFlag {
+			a.pending = append(a.pending, pendingLink{link: a.fake.sample.Magnet, hash: a.fake.sample.Hash, dir: a.s.Folder})
 		}
 	} else {
 		a.view = "setup"
@@ -230,6 +257,7 @@ func (a *app) show() {
 // windowClosed keeps Veil running in the tray, once it is set up.
 func (a *app) windowClosed() {
 	a.c = gunim.Client{}
+	a.offerShown = 0
 	if !a.s.Configured() || a.view == "setup" {
 		a.quit()
 		return
@@ -260,6 +288,8 @@ func (a *app) state(view string) any {
 		return a.browserState()
 	case "servers":
 		return a.serversState()
+	case "details":
+		return a.detailsState()
 	}
 	return a.mainState()
 }
@@ -339,15 +369,64 @@ func (a *app) handle(in gunim.Intent) {
 		}
 		a.updateTray()
 	case AddMagnet:
-		a.say(a.addMagnet(in.URI))
+		a.offerMagnet(in.URI)
+	case ClipboardMagnet:
+		if a.s.IgnoreClipboard || in.URI == a.clipSeen {
+			return
+		}
+		a.clipSeen = in.URI
+		if m, err := metainfo.ParseMagnetUri(in.URI); err != nil || a.knows(m.InfoHash.HexString()) {
+			return
+		}
+		a.offerMagnet(in.URI)
 	case ChooseTorrents:
 		a.choose(driver.ChooseOptions{
 			Title: "Open torrent files", Multiple: true,
 			Filters: []driver.FileFilter{{Name: "Torrent files", Patterns: []string{"*.torrent"}}},
-		}, func(a *app, paths []string) { a.addFiles(paths) })
+		}, func(a *app, paths []string) {
+			for _, p := range paths {
+				a.offerFile(p)
+			}
+		})
 		return
 	case FilesDropped:
-		a.addFiles(in.Paths)
+		for _, p := range in.Paths {
+			a.offerFile(p)
+		}
+	case StartOffer:
+		a.startOffer(in.ID, in.Folder)
+	case CancelOffer:
+		a.cancelOffer(in.ID)
+	case OfferFolder:
+		a.offerFolder(in.ID)
+		return
+	case OpenDetails:
+		a.detail = in.Hash
+		a.mount("details")
+		return
+	case CloseDetails:
+		a.mount("main")
+		return
+	case PauseTorrent:
+		if a.eng == nil {
+			a.notice = "Connect first: downloads pause and resume while the VPN is on."
+		} else if err := a.eng.SetPaused(in.Hash, in.On); err != nil {
+			a.notice = err.Error()
+		}
+		a.refresh()
+	case WatchClipboard:
+		a.s.IgnoreClipboard = !in.On
+		a.save()
+	case ChooseStaging:
+		a.choose(driver.ChooseOptions{Title: "Where should downloads go while they download?", Folders: true, Folder: a.s.Staging},
+			func(a *app, paths []string) {
+				a.s.Staging = paths[0]
+				a.save()
+			})
+		return
+	case ClearStaging:
+		a.s.Staging = ""
+		a.save()
 	case PickFolder:
 		a.s.Folder = in.Path
 		a.save()
@@ -450,11 +529,15 @@ func (a *app) mainState() MainState {
 		VPN: a.vpn, Exit: a.exit, Problem: a.problem, Notice: a.notice,
 		Location: a.locationName(), Torrents: slices.Clone(a.shown),
 		Folders: slices.Clone(a.s.Folders), Folder: a.s.Folder, Proxy: a.proxyAddr,
-		KeepTorrentFiles: a.s.KeepTorrentFiles, Net: a.net,
+		KeepTorrentFiles: a.s.KeepTorrentFiles, Staging: a.s.Staging, WatchClipboard: !a.s.IgnoreClipboard,
+		Net: a.net,
 	}
 }
 
 func (a *app) locationName() string {
+	if a.fake != nil {
+		return "Fake VPN (testing)"
+	}
 	if a.s.Location == "" {
 		if a.s.WireGuard != "" {
 			return "Server from file"
@@ -524,39 +607,6 @@ func (a *app) readConfigFile(paths []string) {
 	a.useConfig(string(b))
 }
 
-// Downloads.
-
-func (a *app) addMagnet(uri string) error {
-	if a.eng == nil {
-		return errors.New("connect first: Veil downloads only through the VPN")
-	}
-	return a.eng.AddMagnet(uri, a.s.Folder)
-}
-
-func (a *app) addFiles(paths []string) {
-	if a.eng == nil {
-		a.notice = "connect first: Veil downloads only through the VPN"
-		return
-	}
-	var bad []string
-	for _, p := range paths {
-		if !strings.EqualFold(filepath.Ext(p), ".torrent") {
-			bad = append(bad, filepath.Base(p))
-			continue
-		}
-		if err := a.eng.AddFile(p, a.s.Folder); err != nil {
-			bad = append(bad, filepath.Base(p)+" ("+err.Error()+")")
-			continue
-		}
-		a.dropTorrentFile(p)
-	}
-	if len(bad) > 0 {
-		a.notice = "Not added: " + strings.Join(bad, ", ")
-	} else {
-		a.notice = ""
-	}
-}
-
 // dropTorrentFile deletes a .torrent file once its download is added,
 // unless the user keeps them. Veil has its own copy by then.
 func (a *app) dropTorrentFile(path string) {
@@ -580,7 +630,18 @@ func (a *app) forget(hash string) {
 		a.notice = "Removed, but something was left behind: " + err.Error()
 	}
 	delete(a.done, hash)
+	delete(a.history, hash)
 	a.shown = slices.DeleteFunc(a.shown, func(s engine.Status) bool { return s.Hash == hash })
+	if a.view == "details" && a.detail == hash {
+		a.mount("main")
+	}
+}
+
+// knows says a download is listed, asked about or waiting already.
+func (a *app) knows(hash string) bool {
+	return slices.ContainsFunc(a.shown, func(s engine.Status) bool { return s.Hash == hash }) ||
+		slices.ContainsFunc(a.offers, func(o offer) bool { return o.hash == hash }) ||
+		slices.ContainsFunc(a.pending, func(p pendingLink) bool { return p.hash == hash })
 }
 
 // Connecting.
@@ -588,6 +649,9 @@ func (a *app) forget(hash string) {
 // tunnelConfig makes the tunnel's configuration from the settings: this
 // computer's key and address, and a server in the chosen location.
 func (a *app) tunnelConfig() (tunnel.Config, string, error) {
+	if a.fake != nil {
+		return a.fake.srv.Client, "", nil
+	}
 	var cfg tunnel.Config
 	if a.s.WireGuard != "" && !a.s.LoggedIn() {
 		file, err := tunnel.ParseConfig(a.s.WireGuard)
@@ -707,9 +771,12 @@ func (a *app) connect() {
 				a.s.Relay = relay
 			}
 			a.save()
-			a.refreshRelaysIfOld(t)
+			if a.fake == nil {
+				a.refreshRelaysIfOld(t)
+			}
 			a.refresh()
 			a.addPending()
+			a.updateOffer()
 			a.updateTray()
 			a.publish()
 		})
@@ -801,9 +868,25 @@ func (a *app) refresh() {
 			a.problem = ""
 		}
 		a.updateTray()
+		if now := time.Now(); now.Sub(a.histAt) >= 900*time.Millisecond {
+			a.histAt = now
+			for _, t := range a.shown {
+				l := a.history[t.Hash]
+				if l == nil {
+					l = &speedLog{}
+					a.history[t.Hash] = l
+				}
+				l.add(t.DownRate, t.UpRate)
+			}
+		}
 	}
 	a.sampleNet()
-	if a.view == "main" || a.view == "browser" {
+	if devView == "details" && a.detail == "" && len(a.shown) > 0 {
+		a.detail = a.shown[0].Hash
+		a.mount("details")
+	}
+	switch a.view {
+	case "main", "browser", "details":
 		a.publish()
 	}
 }
@@ -826,7 +909,7 @@ func (a *app) sampleNet() {
 		}
 	}
 	if a.eng != nil {
-		nw := a.eng.Network()
+		nw := a.eng.NetStats()
 		n.Torrents = true
 		n.DHTNodes, n.Peers, n.Connecting = nw.DHTNodes, nw.Peers, nw.Connecting
 		n.DownTotal, n.UpTotal = nw.Down, nw.Up
