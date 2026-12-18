@@ -55,6 +55,10 @@ type (
 		HaveConfig    bool
 
 		Downloads string
+		// HasLock says a PIN or password is set. Notice is something to
+		// know on the account step, as after restoring a backup.
+		HasLock bool
+		Notice  string
 		// Phase and Detail are how connecting goes on the last step.
 		Phase  Phase
 		Detail string
@@ -84,6 +88,8 @@ type (
 		KeepTorrentFiles bool
 		Staging          string
 		WatchClipboard   bool
+		// HasLock says a PIN or password is set.
+		HasLock bool
 		// Net is what the status bar shows.
 		Net NetState
 	}

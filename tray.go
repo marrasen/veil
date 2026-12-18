@@ -31,6 +31,7 @@ func (a *app) openWindow() error {
 	registerServers(w)
 	registerAdd(w)
 	registerDetails(w)
+	registerLock(w)
 	a.c = w.Client()
 	if err := a.c.Mount(gunim.Root, gunim.ID(a.view), a.view, a.state(a.view)); err != nil {
 		return err
@@ -45,6 +46,9 @@ type trayLook struct {
 	set         bool
 	vpn         Phase
 	downloading int
+	// cold says Veil waits for its PIN before it can connect, and
+	// canLock that Lock Veil would do something.
+	cold, canLock bool
 	// update is the version put in place for the next start, or "".
 	update string
 }
@@ -54,10 +58,11 @@ const (
 	trayVPN
 	trayQuit
 	trayRestart
+	trayLock
 )
 
 func (a *app) updateTray() {
-	look := trayLook{set: true, vpn: a.vpn}
+	look := trayLook{set: true, vpn: a.vpn, cold: a.cold, canLock: a.lock != nil && !a.locked}
 	if r := updateReady.Load(); r != nil {
 		look.update = r.Version
 	}
@@ -86,6 +91,9 @@ func (a *app) updateTray() {
 	case PhaseFailed:
 		tip = "Veil: couldn't connect"
 	}
+	if look.cold {
+		tip, vpnItem = "Veil: locked, nothing is sent", "Unlock Veil…"
+	}
 	if look.downloading > 0 {
 		tip += fmt.Sprintf(" · %d downloading", look.downloading)
 	}
@@ -94,6 +102,9 @@ func (a *app) updateTray() {
 		{Separator: true},
 		{Title: vpnItem, ID: trayVPN},
 		{Separator: true},
+	}
+	if look.canLock {
+		items = append(items, gunim.TrayItem{Title: "Lock Veil", ID: trayLock})
 	}
 	if look.update != "" {
 		items = append(items, gunim.TrayItem{Title: "Restart to update to " + look.update, ID: trayRestart})
@@ -109,7 +120,13 @@ func (a *app) updateTray() {
 				switch id {
 				case trayOpen:
 					a.show()
+				case trayLock:
+					a.lockNow()
 				case trayVPN:
+					if a.cold {
+						a.show()
+						return
+					}
 					if a.vpn == PhaseDone || a.vpn == PhaseWorking {
 						a.disconnect()
 					} else {

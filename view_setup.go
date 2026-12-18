@@ -23,6 +23,7 @@ type setupView struct {
 	account    *widget.TextField
 	logIn      *widget.Button
 	loginSays  *widget.Label
+	notice     *widget.Label
 	devices    *widget.List
 	accountF   *widget.Fold
 	fileF      *widget.Fold
@@ -36,9 +37,11 @@ type setupView struct {
 	folder *widget.Label
 
 	// The connect step.
-	bar     *widget.ProgressBar
-	detail  *widget.Label
-	connect *widget.Button
+	bar      *widget.ProgressBar
+	detail   *widget.Label
+	connect  *widget.Button
+	lockSays *widget.Label
+	lock     *widget.Button
 	// The buttons fold away along their row while they don't apply.
 	finishF, retryF, connectF *widget.Fold
 }
@@ -127,7 +130,7 @@ func (v *setupView) buildWelcome() gunim.Node {
 	parts = append(parts, note)
 	return page("Private downloads, simply",
 		"Veil is a torrent app that can only talk to the internet through Mullvad.",
-		parts, primary("Get started", icon.ArrowRight, GoStep{Step: stepMullvad}))
+		parts, plain("Restore a backup…", icon.ArchiveRestore, RestoreBackup{}), primary("Get started", icon.ArrowRight, GoStep{Step: stepMullvad}))
 }
 
 func (v *setupView) buildMullvad() gunim.Node {
@@ -181,6 +184,8 @@ func (v *setupView) buildMullvad() gunim.Node {
 	fileCol.Cross = widget.CrossStretch
 	v.fileF = widget.NewFold(fileCol, false)
 
+	v.notice = widget.NewLabel("")
+	v.notice.Color, v.notice.LineHeight = warnInk, 20
 	v.swap = widget.NewLink("")
 	v.swap.OnClick = func(*gunim.UI) gunim.Intent { return UseFile{On: !v.useFile} }
 
@@ -189,7 +194,7 @@ func (v *setupView) buildMullvad() gunim.Node {
 	v.mullvadOn = primary("Next", icon.ArrowRight, GoStep{Step: stepFolder})
 	return page("Your Mullvad account",
 		"Type your Mullvad account number, the 16 digits you log in with on mullvad.net.",
-		[]gunim.Node{v.accountF, v.fileF, v.swap}, back, v.mullvadOn)
+		[]gunim.Node{v.notice, v.accountF, v.fileF, v.swap}, back, v.mullvadOn)
 }
 
 // deviceRow is a device on a full account, with a button to remove it.
@@ -240,12 +245,17 @@ func (v *setupView) buildConnect() gunim.Node {
 	back := plain("Back", nil, GoStep{Step: stepFolder})
 	back.Ghost = true
 	v.connect = primary("Connect", icon.Lock, StartConnect{})
+	v.lockSays = widget.NewLabel("")
+	v.lockSays.LineHeight = 20
+	v.lock = plain("", nil, AskSecret{Kind: askSetPIN})
+	lockRow := widget.Row(widget.NewIcon(icon.LockKeyhole, ""), v.lockSays, v.lock).Grow(v.lockSays, 1)
+	lockRow.Cross = widget.CrossCenter
 	v.retryF = hFold(plain("Try again", icon.RefreshCw, StartConnect{}), false)
 	v.connectF = hFold(v.connect, true)
 	v.finishF = hFold(primary("Start downloading", icon.ArrowRight, FinishSetup{}), false)
 	return page("Connect",
 		"Veil starts its VPN connection and asks Mullvad which address the internet sees, to check that everything goes through it.",
-		[]gunim.Node{v.bar, v.detail}, back, v.retryF, v.connectF, v.finishF)
+		[]gunim.Node{v.bar, v.detail, widget.NewCard(lockRow)}, back, v.retryF, v.connectF, v.finishF)
 }
 
 // show puts the wizard where the state says.
@@ -284,6 +294,7 @@ func (v *setupView) show(s SetupState, u *gunim.UI) {
 		v.logIn.Label = "Log in"
 	}
 	v.loginSays.Text = s.LoginSays
+	v.notice.Text = s.Notice
 	switch s.Login {
 	case PhaseFailed:
 		v.loginSays.Color = badInk
@@ -333,6 +344,10 @@ func (v *setupView) show(s SetupState, u *gunim.UI) {
 		v.detail.Color = badInk
 	} else if s.Phase == PhaseDone {
 		v.detail.Color = goodInk
+	}
+	v.lockSays.Text, v.lock.Label = "Optional: lock Veil with a PIN or password, so nobody else at this computer can open it.", "Set one…"
+	if s.HasLock {
+		v.lockSays.Text, v.lock.Label = "Veil asks for your PIN or password when it starts.", "Change…"
 	}
 	v.connect.Disabled = s.Phase == PhaseWorking
 	v.connectF.SetOpen(s.Phase == PhaseIdle || s.Phase == PhaseWorking, u)

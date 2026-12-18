@@ -32,7 +32,7 @@ func TestSaveLoadAndMigrate(t *testing.T) {
 
 	s.AddFolder(`E:\Music`)
 	s.Account, s.PrivateKey = "1234567890123456", "key"
-	if err := Save(s); err != nil {
+	if err := Save(s, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "Veil", "settings.json"))

@@ -26,8 +26,9 @@ affiliated with Mullvad.
 3. Pick a download folder, then press Connect.
 4. Paste magnet links or drop `.torrent` files.
 
-The account number and key are stored encrypted under your Windows login
-(DPAPI), in `%APPDATA%\Veil`.
+All settings, the account number and key included, are stored encrypted under
+your Windows login (DPAPI), in `%APPDATA%\Veil`. You can add a PIN or password
+on top; see *Lock* below.
 
 ## Everyday use
 
@@ -51,6 +52,19 @@ The account number and key are stored encrypted under your Windows login
 - **Pause and resume**: the pause button on a download, or on its details page.
   A paused download neither downloads nor shares, and stays paused when Veil
   starts again.
+- **Lock**: *Settings → Lock with a PIN or password…* encrypts all settings with
+  it as well. Veil then asks for it each time it starts, also after an update,
+  and until you type it the VPN stays off and downloads wait. *File → Lock Veil*
+  (or the tray menu) locks the window at once while downloads go on. Nobody can
+  recover a forgotten PIN: *Forgot it?* deletes the settings and the list of
+  downloads, and you set Veil up again. Not encrypted: the downloaded files, and
+  the names and magnet links of listed downloads, in `%APPDATA%\Veil\torrents`.
+- **Backup**: *Settings → Back up settings…* writes the settings and account
+  number to a file encrypted with a password of its own. The password is all that
+  protects the file, so make it long. This computer's VPN key, a WireGuard file and
+  the list of downloads aren't in it. *Restore a backup…*, there or on the first
+  page of the setup, puts it back. On a new computer Veil logs in to the account
+  and gets a key of its own.
 - **Menu bar**: *File* opens `.torrent` files, adds a download folder,
   closes the window (Veil keeps downloading) or quits Veil (downloads and the
   VPN stop, and nothing keeps running). *Settings* holds the location, the
@@ -119,6 +133,11 @@ out directly. Only programs on this computer can use the proxy.
 | WebTorrent / WebRTC | Off (own sockets, ICE) |
 | Update checks, and any other HTTP from Go's default client | `tunnel.GuardHTTP` makes the default transport dial through the tunnel; with no tunnel, requests fail |
 | Mullvad API, before the first connection | Direct to `api.mullvad.net`, only for logging in and the first server list |
+
+The PIN or password becomes a key through Argon2id, and XChaCha20-Poly1305
+encrypts the settings with it, inside Windows' own encryption. Someone who
+copies the file can't try out PINs without your Windows login too. It doesn't
+protect against a program running as you while Veil is unlocked.
 
 ## Checking it
 

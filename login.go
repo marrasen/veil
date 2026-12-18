@@ -82,6 +82,9 @@ func (a *app) logIn(raw string) {
 
 func (a *app) loginFailed(err error) {
 	a.setup.Login, a.setup.LoginSays = PhaseFailed, "Couldn't log in: "+err.Error()+"."
+	if a.restored != "" {
+		a.setup.LoginSays += " Press Log in to try the backup's account again."
+	}
 	a.publish()
 }
 
@@ -118,7 +121,7 @@ func (a *app) removeDevice(id string) {
 }
 
 func (a *app) loggedIn(acct string, key mullvad.Key, dev mullvad.Device) {
-	a.token = ""
+	a.token, a.restored, a.setup.Notice = "", "", ""
 	a.s.Account = acct
 	a.s.PrivateKey = base64.StdEncoding.EncodeToString(key.Private[:])
 	a.s.Device = settings.Device{ID: dev.ID, Name: dev.Name, IPv4: dev.IPv4}

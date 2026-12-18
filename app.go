@@ -48,7 +48,26 @@ type app struct {
 	c    gunim.Client
 	view string
 
-	s        settings.Settings
+	s settings.Settings
+	// lock is what the settings are encrypted with, or nil with no PIN
+	// or password set. While locked, the window shows only the lock
+	// page. cold says Veil has not been unlocked since it started: s
+	// isn't the user's settings then, and is never saved.
+	lock         *settings.Lock
+	locked, cold bool
+	// unlocking, lockSays and lockTries are how the lock page stands.
+	unlocking bool
+	lockSays  string
+	lockTries int
+	// asked is the open dialog that asks for a PIN or password, or has
+	// no ID, and askSeq numbers them.
+	asked  AskState
+	askSeq int
+	// restored is the account number from a restored backup, until Veil
+	// has logged in to it. wiped says everything was deleted, so an
+	// engine that was starting then leaves nothing either.
+	restored string
+	wiped    bool
 	stateDir string
 	setup    SetupState
 
@@ -131,7 +150,9 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	defer a.disconnect()
 	s, ok, err := settings.Load()
 	a.s = s
-	if err != nil {
+	if errors.Is(err, settings.ErrLocked) {
+		a.locked, a.cold = true, true
+	} else if err != nil {
 		a.notice = err.Error()
 	}
 	if devStep >= 0 {
@@ -143,10 +164,12 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 			return err
 		}
 		defer f.close()
-		a.fake, ok = f, true
+		a.fake, ok = f, !a.locked
 	}
 	a.relays = loadRelays(a.stateDir)
-	a.startProxy()
+	if !a.cold {
+		a.startProxy()
+	}
 	defer func() {
 		if a.proxy != nil {
 			a.proxy.Close()
@@ -157,18 +180,14 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	defer ga.StayOpen(false)
 	defer a.closeTray()
 
-	if ok {
-		a.view = "main"
-		switch devView {
-		case "browser", "servers":
-			a.view = devView
+	if a.locked {
+		a.view = "lock"
+		if startInTray {
+			_ = ga.TrayNotify("Veil is locked", "Open it and type your PIN or password to turn the VPN on and carry on with your downloads.")
 		}
-		if devView == "" || devView == "details" {
-			a.connect()
-		}
-		if a.fake != nil && fakeAddFlag {
-			a.pending = append(a.pending, pendingLink{link: a.fake.sample.Magnet, hash: a.fake.sample.Hash, dir: a.s.Folder})
-		}
+	} else if ok {
+		a.view = startView()
+		a.startUp()
 	} else {
 		a.view = "setup"
 		a.setup = SetupState{Step: max(devStep, stepWelcome), Downloads: a.s.Folders[0].Path, UseFile: a.s.WireGuard != ""}
@@ -176,7 +195,7 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 			a.useConfig(a.s.WireGuard)
 		}
 	}
-	if !(ok && startInTray) {
+	if !((ok || a.locked) && startInTray) {
 		if err := a.openWindow(); err != nil {
 			return err
 		}
@@ -185,7 +204,7 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 		shot(a.c)
 	}
 	a.updateTray()
-	if ok {
+	if ok || a.locked {
 		a.takeLinks(os.Args[1:])
 	}
 
@@ -235,6 +254,25 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	}
 }
 
+// startView is the view Veil opens on once it is set up and unlocked.
+func startView() string {
+	switch devView {
+	case "browser", "servers":
+		return devView
+	}
+	return "main"
+}
+
+// startUp connects, as Veil starts or is first unlocked.
+func (a *app) startUp() {
+	if a.fake != nil && fakeAddFlag {
+		a.pending = append(a.pending, pendingLink{link: a.fake.sample.Magnet, hash: a.fake.sample.Hash, dir: a.s.Folder})
+	}
+	if devView == "" || devView == "details" {
+		a.connect()
+	}
+}
+
 // post runs f on serve's goroutine.
 func (a *app) post(f func(*app)) {
 	select {
@@ -257,7 +295,10 @@ func (a *app) show() {
 // windowClosed keeps Veil running in the tray, once it is set up.
 func (a *app) windowClosed() {
 	a.c = gunim.Client{}
-	a.offerShown = 0
+	a.offerShown, a.asked = 0, AskState{}
+	if a.locked {
+		return
+	}
 	if !a.s.Configured() || a.view == "setup" {
 		a.quit()
 		return
@@ -283,7 +324,11 @@ func (a *app) mount(view string) {
 func (a *app) state(view string) any {
 	switch view {
 	case "setup":
-		return a.setup
+		s := a.setup
+		s.HasLock = a.lock != nil
+		return s
+	case "lock":
+		return LockState{Cold: a.cold, Busy: a.unlocking, Problem: a.lockSays, Tries: a.lockTries}
 	case "browser":
 		return a.browserState()
 	case "servers":
@@ -295,6 +340,10 @@ func (a *app) state(view string) any {
 }
 
 func (a *app) handle(in gunim.Intent) {
+	if a.locked {
+		a.handleLocked(in)
+		return
+	}
 	switch in := in.(type) {
 	case GoStep:
 		if a.setup.Step == stepMullvad && in.Step == stepFolder {
@@ -315,7 +364,27 @@ func (a *app) handle(in gunim.Intent) {
 	case UseFile:
 		a.setup.UseFile = in.On
 	case LogIn:
+		if strings.TrimSpace(in.Account) == "" && a.restored != "" {
+			in.Account = a.restored
+		}
 		a.logIn(in.Account)
+	case LockVeil:
+		a.lockNow()
+		return
+	case AskSecret:
+		a.ask(AskState{Kind: in.Kind})
+		return
+	case SecretAnswer:
+		a.answered(in)
+		return
+	case SecretCancel:
+		if a.asked.ID == in.ID {
+			a.asked = AskState{}
+		}
+		return
+	case RestoreBackup:
+		a.chooseBackup()
+		return
 	case RemoveDevice:
 		a.removeDevice(in.ID)
 	case ConfigText:
@@ -517,7 +586,10 @@ func (a *app) say(err error) {
 }
 
 func (a *app) save() {
-	if err := settings.Save(a.s); err != nil {
+	if a.cold {
+		return
+	}
+	if err := settings.Save(a.s, a.lock); err != nil {
 		a.notice = "Couldn't save settings: " + err.Error()
 	}
 }
@@ -533,6 +605,7 @@ func (a *app) mainState() MainState {
 		VPN: a.vpn, Exit: a.exit, Problem: a.problem, Notice: a.notice,
 		Location: a.locationName(), Torrents: slices.Clone(a.shown),
 		Folders: slices.Clone(a.s.Folders), Folder: a.s.Folder, Proxy: a.proxyAddr,
+		HasLock:          a.lock != nil,
 		KeepTorrentFiles: a.s.KeepTorrentFiles, Staging: a.s.Staging, WatchClipboard: !a.s.IgnoreClipboard,
 		Net: a.net,
 	}
@@ -706,6 +779,7 @@ var errNoRelays = errors.New("Veil has no server list yet")
 func (a *app) connect() {
 	a.disconnect()
 	a.gen++
+	a.wiped = false
 	gen := a.gen
 	a.vpn, a.problem = PhaseWorking, ""
 	a.setup.Phase, a.setup.Detail = PhaseWorking, "Starting the VPN connection…"
@@ -753,6 +827,9 @@ func (a *app) connect() {
 				}
 				if t != nil {
 					t.Close()
+				}
+				if a.wiped {
+					_ = engine.ForgetAll(a.stateDir)
 				}
 				return
 			}
@@ -862,7 +939,11 @@ func (a *app) refresh() {
 			}
 			was, known := a.done[t.Hash]
 			if t.Completed && known && !was {
-				_ = a.ga.TrayNotify("Downloaded", t.Name)
+				name := t.Name
+				if a.locked {
+					name = "A download is complete."
+				}
+				_ = a.ga.TrayNotify("Downloaded", name)
 			}
 			a.done[t.Hash] = t.Completed
 		}
@@ -885,7 +966,7 @@ func (a *app) refresh() {
 		}
 	}
 	a.sampleNet()
-	if devView == "details" && a.detail == "" && len(a.shown) > 0 {
+	if devView == "details" && !a.locked && a.detail == "" && len(a.shown) > 0 {
 		a.detail = a.shown[0].Hash
 		a.mount("details")
 	}

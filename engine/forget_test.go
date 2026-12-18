@@ -110,3 +110,27 @@ func TestScrubKeeps(t *testing.T) {
 		t.Error("scrub left its temporary file")
 	}
 }
+
+// ForgetAll leaves nothing of any download in the state folder, and the
+// rest of the folder alone.
+func TestForgetAll(t *testing.T) {
+	dir := t.TempDir()
+	if err := ForgetAll(dir); err != nil {
+		t.Fatalf("with nothing to forget: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "torrents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"settings.json", boltFile, filepath.Join("torrents", "a.json")} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ForgetAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	left, err := os.ReadDir(dir)
+	if err != nil || len(left) != 1 || left[0].Name() != "settings.json" {
+		t.Errorf("left %v, %v; want only settings.json", left, err)
+	}
+}

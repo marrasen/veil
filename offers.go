@@ -155,7 +155,7 @@ func (a *app) queueOffer(o offer) {
 
 // showOffer opens the dialog for the first offer, unless one is open.
 func (a *app) showOffer() {
-	if a.offerShown != 0 || len(a.offers) == 0 {
+	if a.locked || a.offerShown != 0 || len(a.offers) == 0 {
 		return
 	}
 	if !a.hasWindow() {

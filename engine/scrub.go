@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -62,4 +64,18 @@ func scrub(stateDir string) {
 		return
 	}
 	_ = os.Rename(tmp, p)
+}
+
+// ForgetAll removes what Veil keeps about every download, while no
+// engine runs. The downloaded files stay.
+func ForgetAll(stateDir string) error {
+	scrubMu.Lock()
+	defer scrubMu.Unlock()
+	err := os.RemoveAll(filepath.Join(stateDir, "torrents"))
+	for _, p := range []string{boltFile, boltFile + ".new"} {
+		if rerr := os.Remove(filepath.Join(stateDir, p)); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return err
 }

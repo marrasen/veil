@@ -1,8 +1,9 @@
 // Package settings keeps Veil's settings between runs, in the user's
-// application data folder. The secrets (the account number and the
-// WireGuard private key) are stored sealed to the Windows user (DPAPI):
-// another user of the computer, or a copy of the file on another
-// computer, cannot read them.
+// application data folder. All of them are stored sealed to the Windows
+// user (DPAPI): another user of the computer, or a copy of the file on
+// another computer, cannot read them. With a PIN or password set, they
+// are encrypted with it first, so this Windows user can't read them
+// without it either (see Lock).
 package settings
 
 import (
@@ -42,9 +43,10 @@ type Folder struct {
 // Settings is everything Veil remembers.
 type Settings struct {
 	Secrets `json:"-"`
-	// Sealed holds Secrets as stored.
+	// Sealed is how an earlier Veil stored Secrets. The rest of its
+	// settings were in the clear.
 	Sealed []byte `json:"sealed,omitempty"`
-	// OldSealed is how an earlier Veil stored a configuration file.
+	// OldSealed is how a still earlier one stored a configuration file.
 	OldSealed []byte `json:"wireguard_sealed,omitempty"`
 
 	Device Device `json:"device,omitzero"`
@@ -115,32 +117,156 @@ func DefaultDownloads() string {
 	return filepath.Join(home, "Downloads", "Veil")
 }
 
-// Load reads the settings. ok is false until Veil has been set up.
-func Load() (s Settings, ok bool, err error) {
-	path, err := file()
-	if err != nil {
-		return s, false, err
+// ErrLocked says the settings take a PIN or password: see Unlock.
+var ErrLocked = errors.New("Veil is locked")
+
+// stored is the settings file. Vault is an envelope, sealed to the
+// Windows user. The whole envelope is: with what it takes to check a
+// PIN in the clear, whoever copied the file could try every PIN there is.
+type stored struct {
+	Version int    `json:"version"`
+	Vault   []byte `json:"vault"`
+}
+
+const version = 2
+
+// envelope holds the settings: in Plain, or in Locked, encrypted with
+// the user's PIN or password.
+type envelope struct {
+	Plain  json.RawMessage `json:"plain,omitempty"`
+	Locked *crypted        `json:"locked,omitempty"`
+}
+
+// everything is the settings with their secrets.
+type everything struct {
+	Settings
+	Secrets Secrets `json:"secrets"`
+}
+
+func marshalAll(s Settings) ([]byte, error) {
+	s.Sealed, s.OldSealed = nil, nil
+	return json.Marshal(everything{Settings: s, Secrets: s.Secrets})
+}
+
+func unmarshalAll(b []byte) (Settings, error) {
+	var e everything
+	if err := json.Unmarshal(b, &e); err != nil {
+		return Settings{}, err
 	}
-	b, err := os.ReadFile(path)
+	e.Settings.Secrets = e.Secrets
+	return e.Settings, nil
+}
+
+// Load reads the settings. ok is false until Veil has been set up. With
+// a PIN or password set it returns ErrLocked.
+func Load() (s Settings, ok bool, err error) {
+	defer s.fill()
+	b, err := readFile()
 	if errors.Is(err, fs.ErrNotExist) {
-		s.fill()
 		return s, false, nil
 	}
 	if err != nil {
 		return s, false, err
 	}
-	if err := json.Unmarshal(b, &s); err != nil {
+	env, old, err := openFile(b)
+	switch {
+	case err != nil:
 		return s, false, err
+	case old:
+		if s, err = loadOld(b); err != nil {
+			return s, false, err
+		}
+		s.fill()
+		// Encrypt at once what the earlier Veil left in the clear.
+		_ = Save(s, nil)
+		return s, s.Configured(), nil
+	case env.Locked != nil:
+		return s, false, ErrLocked
+	}
+	if s, err = unmarshalAll(env.Plain); err != nil {
+		return s, false, err
+	}
+	s.fill()
+	return s, s.Configured(), nil
+}
+
+// Unlock reads settings that take a PIN or password, and returns the
+// lock to save them with. ErrWrongPassword says it was the wrong one.
+func Unlock(password string) (Settings, *Lock, error) {
+	b, err := readFile()
+	if err != nil {
+		return Settings{}, nil, err
+	}
+	env, _, err := openFile(b)
+	if err != nil {
+		return Settings{}, nil, err
+	}
+	if env.Locked == nil {
+		return Settings{}, nil, errors.New("the settings aren't locked")
+	}
+	plain, l, err := decrypt("settings", *env.Locked, password)
+	if err != nil {
+		return Settings{}, nil, err
+	}
+	s, err := unmarshalAll(plain)
+	if err != nil {
+		return Settings{}, nil, err
+	}
+	s.fill()
+	return s, l, nil
+}
+
+func readFile() ([]byte, error) {
+	path, err := file()
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
+var errSealed = errors.New("the saved VPN key can't be read by this Windows user; set Veil up again")
+
+// openFile takes Windows' encryption off the settings file. old says an
+// earlier Veil wrote it: see loadOld.
+func openFile(b []byte) (env envelope, old bool, err error) {
+	var f stored
+	if err := json.Unmarshal(b, &f); err != nil {
+		return env, false, err
+	}
+	if f.Version > version {
+		return env, false, errors.New("the settings were saved by a newer Veil; update this one")
+	}
+	if f.Version < version {
+		return env, true, nil
+	}
+	plain, err := unseal(f.Vault)
+	if err != nil {
+		return env, false, errSealed
+	}
+	if err := json.Unmarshal(plain, &env); err != nil {
+		return env, false, err
+	}
+	if env.Locked == nil && env.Plain == nil {
+		return env, false, errors.New("the settings file is damaged")
+	}
+	return env, false, nil
+}
+
+// loadOld reads the settings as an earlier Veil wrote them: in the
+// clear, but for the sealed secrets.
+func loadOld(b []byte) (Settings, error) {
+	var s Settings
+	if err := json.Unmarshal(b, &s); err != nil {
+		return s, err
 	}
 	switch {
 	case len(s.Sealed) > 0:
 		plain, err := unseal(s.Sealed)
 		if err != nil {
-			s.fill()
-			return s, false, errors.New("the saved VPN key can't be read by this Windows user; set Veil up again")
+			return s, errSealed
 		}
 		if err := json.Unmarshal(plain, &s.Secrets); err != nil {
-			return s, false, err
+			return s, err
 		}
 	case len(s.OldSealed) > 0:
 		plain, err := unseal(s.OldSealed)
@@ -148,8 +274,8 @@ func Load() (s Settings, ok bool, err error) {
 			s.WireGuard = string(plain)
 		}
 	}
-	s.fill()
-	return s, s.Configured(), nil
+	s.Sealed, s.OldSealed = nil, nil
+	return s, nil
 }
 
 // fill sets what is unset, and moves an earlier Veil's settings over.
@@ -219,17 +345,28 @@ func (s *Settings) RemoveFolder(path string) {
 	}
 }
 
-// Save writes the settings.
-func Save(s Settings) error {
-	plain, err := json.Marshal(s.Secrets)
+// Save writes the settings, encrypted with l unless it is nil.
+func Save(s Settings, l *Lock) error {
+	plain, err := marshalAll(s)
 	if err != nil {
 		return err
 	}
-	sealed, err := seal(plain)
+	env := envelope{Plain: plain}
+	if l != nil {
+		c := l.encrypt("settings", plain)
+		env = envelope{Locked: &c}
+	}
+	b, err := json.Marshal(env)
 	if err != nil {
 		return err
 	}
-	s.Sealed, s.OldSealed = sealed, nil
+	sealed, err := seal(b)
+	if err != nil {
+		return err
+	}
+	if b, err = json.MarshalIndent(stored{Version: version, Vault: sealed}, "", "  "); err != nil {
+		return err
+	}
 	path, err := file()
 	if err != nil {
 		return err
@@ -237,13 +374,20 @@ func Save(s Settings) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(s, "", "  ")
+	return WriteFile(path, b)
+}
+
+// Delete deletes the settings, as when the PIN is forgotten, and
+// returns those Veil starts with.
+func Delete() (Settings, error) {
+	var s Settings
+	s.fill()
+	path, err := file()
 	if err != nil {
-		return err
+		return s, err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return s, err
 	}
-	return os.Rename(tmp, path)
+	return s, nil
 }

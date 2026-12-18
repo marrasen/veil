@@ -250,6 +250,10 @@ func (v *mainView) showMenus(s MainState) {
 	if v.bar.IsOpen() {
 		return
 	}
+	pinItem := "Lock with a &PIN or password…"
+	if s.HasLock {
+		pinItem = "Change the &PIN or password…"
+	}
 	type entry struct {
 		item widget.MenuItem
 		send gunim.Intent
@@ -261,7 +265,8 @@ func (v *mainView) showMenus(s MainState) {
 		{"&File", []entry{
 			{widget.MenuItem{Label: "&Open .torrent file…", Icon: icon.FileUp}, ChooseTorrents{}},
 			{widget.MenuItem{Label: "&Add a download folder…", Icon: icon.FolderPlus}, AddFolder{}},
-			{widget.MenuItem{Label: "&Close window", Hint: "Keeps downloading", Icon: icon.X, Break: true}, CloseWindow{}},
+			{widget.MenuItem{Label: "&Lock Veil", Hint: lockHint(s.HasLock), Icon: icon.Lock, Disabled: !s.HasLock, Break: true}, LockVeil{}},
+			{widget.MenuItem{Label: "&Close window", Hint: "Keeps downloading", Icon: icon.X}, CloseWindow{}},
 			{widget.MenuItem{Label: "&Quit Veil", Hint: "Stops everything", Icon: icon.Power}, QuitVeil{}},
 		}},
 		{"&Settings", []entry{
@@ -271,6 +276,10 @@ func (v *mainView) showMenus(s MainState) {
 			{widget.MenuItem{Label: "Download straight to the &folder", Disabled: s.Staging == ""}, ClearStaging{}},
 			{widget.MenuItem{Label: "&Delete .torrent files once added", Checked: !s.KeepTorrentFiles, Break: true}, KeepTorrents{On: !s.KeepTorrentFiles}},
 			{widget.MenuItem{Label: "Offer magnet links on the &clipboard", Checked: s.WatchClipboard}, WatchClipboard{On: !s.WatchClipboard}},
+			{widget.MenuItem{Label: pinItem, Icon: icon.LockKeyhole, Break: true}, AskSecret{Kind: askSetPIN}},
+			{widget.MenuItem{Label: "&Turn off the PIN or password…", Icon: icon.LockOpen, Disabled: !s.HasLock}, AskSecret{Kind: askDropPIN}},
+			{widget.MenuItem{Label: "Back &up settings…", Icon: icon.Archive, Break: true}, AskSecret{Kind: askBackup}},
+			{widget.MenuItem{Label: "&Restore a backup…", Icon: icon.ArchiveRestore}, RestoreBackup{}},
 			{widget.MenuItem{Label: "Mullvad account and &setup…", Icon: icon.Settings, Break: true}, SetUpAgain{}},
 		}},
 		{"&Help", []entry{
@@ -292,6 +301,13 @@ func (v *mainView) showMenus(s MainState) {
 		v.bar.Menus = append(v.bar.Menus, bm)
 		v.picks = append(v.picks, sends)
 	}
+}
+
+func lockHint(has bool) string {
+	if has {
+		return "Downloads go on"
+	}
+	return "Set a PIN first"
 }
 
 // stagingHint names the staging folder, for its menu item.
