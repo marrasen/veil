@@ -40,7 +40,7 @@ func main() {
 	shot := flag.String("shot", "", "write the window to this PNG file after -after, and quit")
 	after := flag.Duration("after", 1500*time.Millisecond, "how long -shot waits")
 	flag.IntVar(&devStep, "step", -1, "open the setup wizard on this step, for screenshots")
-	flag.StringVar(&devView, "view", "", `open on this page ("browser", "servers", or "details" of the first download), for screenshots`)
+	flag.StringVar(&devView, "view", "", `open on this page ("browser", "servers", "search", "sites", or "details" of the first download), for screenshots`)
 	flag.BoolVar(&fakeAddFlag, "fakeadd", false, "with -fakevpn, add the fake VPN's sample download at once")
 	flag.BoolVar(&fakeVPNFlag, "fakevpn", false, "connect to a fake VPN inside the process instead of Mullvad, for testing")
 	flag.BoolVar(&startInTray, "tray", false, "start in the tray, with no window, as when started with the computer")

@@ -13,7 +13,10 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/marrasen/veil/search"
 )
 
 // Secrets are the settings that are sealed.
@@ -78,6 +81,28 @@ type Settings struct {
 	// IgnoreClipboard stops Veil offering magnet links it finds on the
 	// clipboard when its window comes to the front.
 	IgnoreClipboard bool `json:"ignore_clipboard,omitempty"`
+
+	// Sites are the search sites the user imported, and Favorites the
+	// searches they keep.
+	Sites     []search.Source `json:"sites,omitempty"`
+	Favorites []string        `json:"favorites,omitempty"`
+	// Prefer4K has the search page recommend 2160p before 1080p.
+	Prefer4K bool `json:"prefer_4k,omitempty"`
+}
+
+// Clone copies s, so the copy can be read on another goroutine.
+func (s Settings) Clone() Settings {
+	s.Folders = slices.Clone(s.Folders)
+	s.Sites, s.Favorites = slices.Clone(s.Sites), slices.Clone(s.Favorites)
+	return s
+}
+
+// MaxFavorites is the most searches Veil keeps.
+const MaxFavorites = 100
+
+// FavoriteIndex is where words is in Favorites, or -1.
+func (s Settings) FavoriteIndex(words string) int {
+	return slices.IndexFunc(s.Favorites, func(f string) bool { return strings.EqualFold(f, words) })
 }
 
 // DefaultProxyPort is SOCKS's usual port.

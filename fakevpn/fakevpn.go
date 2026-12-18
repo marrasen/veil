@@ -44,6 +44,7 @@ type Server struct {
 	dev  *device.Device
 	net  *netstack.Net
 	web  *http.Server
+	mux  *http.ServeMux
 	dns  net.PacketConn
 	side *Side
 	// Client is the tunnel configuration that connects to this server.
@@ -126,6 +127,10 @@ func (s *Server) Close() {
 // engine can run on, at ServerIP.
 func (s *Server) Side() *Side { return s.side }
 
+// Handle has the fake internet answer http://ServerIP/path with h, as for
+// a made-up site.
+func (s *Server) Handle(path string, h http.Handler) { s.mux.Handle(path, h) }
+
 func newKey() (priv, pub [32]byte, err error) {
 	if _, err = rand.Read(priv[:]); err != nil {
 		return
@@ -153,6 +158,7 @@ func (s *Server) serveExitCheck() error {
 		return err
 	}
 	mux := http.NewServeMux()
+	s.mux = mux
 	mux.HandleFunc("/json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(tunnel.Exit{IP: ServerIP.String(), Country: "Fakeland", City: "Loopback", Mullvad: true, Hostname: "fake-vpn"})

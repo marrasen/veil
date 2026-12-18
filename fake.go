@@ -1,11 +1,17 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/marrasen/veil/fakevpn"
+	"github.com/marrasen/veil/search"
+	"github.com/marrasen/veil/settings"
 )
 
 // fakeVPNFlag, set by -fakevpn, connects to a fake VPN inside the
@@ -47,7 +53,66 @@ func startFakeVPN(stateDir string) (*fakeVPN, error) {
 	}
 	log.Printf("fake VPN: sample magnet link: %s", sample.Magnet)
 	log.Printf("fake VPN: sample .torrent file: %s", sample.TorrentFile)
+	file, err := fakeSites(srv, sample, work)
+	if err != nil {
+		sample.Close()
+		srv.Close()
+		return nil, err
+	}
+	log.Printf("fake VPN: file of made-up search sites: %s", file)
 	return &fakeVPN{srv: srv, sample: sample}, nil
+}
+
+// fakeSites puts two made-up search sites on the fake internet, one that
+// answers and one that is gone, and writes a file to import them from. The
+// titles are made up, and only the sample can be downloaded.
+func fakeSites(srv *fakevpn.Server, sample *fakevpn.Sample, dir string) (string, error) {
+	search.AllowHTTP = true
+	type row struct {
+		Title string `json:"title"`
+		Hash  string `json:"hash"`
+		Size  int64  `json:"size"`
+		Seeds int    `json:"seeds"`
+	}
+	rows := []row{{"Veil sample download", sample.Hash, 46<<20 + 300<<10, 1}}
+	add := func(name string, gb float64, seeds int) {
+		rows = append(rows, row{name, fmt.Sprintf("%040x", len(rows)), int64(gb * 1e9), seeds})
+	}
+	add("Veil of Harbor 2024 1080p AMZN WEB-DL DDP5.1 H.264-GRP", 6.2, 581)
+	add("Veil of Harbor 2024 2160p WEB-DL DV HDR DDP5.1 Atmos H.265-GRP", 18.4, 238)
+	add("Veil of Harbor 2024 1080p BluRay x265 10bit DDP5.1-GRP", 3.1, 190)
+	add("Veil of Harbor 2024 720p WEBRip x264-GRP", 1.4, 44)
+	add("Veil of Harbor 2024 HDCAM x264-GRP", 1.2, 900)
+	add("The Veil S01 1080p NF WEB-DL DDP5.1 H.264-GRP", 21, 320)
+	for e := 1; e <= 8; e++ {
+		add(fmt.Sprintf("The Veil S01E%02d 1080p WEB H264-GRP", e), 2.4, 500-e*31)
+	}
+	add("Veil the novel epub", 0.002, 12)
+	srv.Handle("/search", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		words := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
+		found := []row{}
+		for _, x := range rows {
+			all := true
+			for _, word := range words {
+				all = all && strings.Contains(strings.ToLower(x.Title), word)
+			}
+			if all {
+				found = append(found, x)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"rows": found})
+	}))
+	at := "http://" + fakevpn.ServerIP.String()
+	fields := search.Fields{Name: "title", Hash: "hash", Size: "size", Seeders: "seeds"}
+	b, err := settings.Share([]search.Source{
+		{Name: "Made-up site", URL: at + "/search?q={query}", Results: "rows", Fields: fields},
+		{Name: "Gone site", URL: at + "/gone?q={query}", Results: "rows", Fields: fields},
+	}, "")
+	if err != nil {
+		return "", err
+	}
+	file := filepath.Join(dir, "Made-up sites"+shareExt)
+	return file, settings.WriteFile(file, b)
 }
 
 func (f *fakeVPN) close() {

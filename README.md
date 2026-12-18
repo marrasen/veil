@@ -41,6 +41,16 @@ on top; see *Lock* below.
   to; **Add a folder…** there adds another on the spot. A clipboard link is
   offered once. Turn that off with *Settings → Offer magnet links on the clipboard*.
   Added while the VPN is off, a download waits and starts once it connects.
+- **Search**: the **Search** button asks search sites for torrents, all at once and
+  through the VPN only. Veil comes with no sites. Import a file of them under
+  *Search → Sites*, or drop the file on the list of downloads. Veil shows the addresses before it adds
+  them. Results are grouped by film, season or episode. **Best** is the copy most
+  people would want: 1080p with enough seeders and a good picture, or 4K with *Recommend 4K
+  copies first* on. **Download** opens the same dialog as any other download.
+  The star keeps a search under *Favorites*. Veil keeps no other record of what you search for.
+- **Sharing search sites**: *Search → Sites → Share with a friend…* writes your
+  sites, and nothing else, to a `.veilsearch` file for a friend's Veil. You can give
+  the file a password.
 - **Download folders**: the folder button next to **Add** picks the folder the
   dialog suggests. Add more folders from the same menu, such as a USB or network drive.
   Each download stays in the folder it was added to; the folder button on a row shows it.
@@ -59,8 +69,8 @@ on top; see *Lock* below.
   recover a forgotten PIN: *Forgot it?* deletes the settings and the list of
   downloads, and you set Veil up again. Not encrypted: the downloaded files, and
   the names and magnet links of listed downloads, in `%APPDATA%\Veil\torrents`.
-- **Backup**: *Settings → Back up settings…* writes the settings and account
-  number to a file encrypted with a password of its own. The password is all that
+- **Backup**: *Settings → Back up settings…* writes the settings, search sites, favorite
+  searches and account number to a file encrypted with a password of its own. The password is all that
   protects the file, so make it long. This computer's VPN key, a WireGuard file and
   the list of downloads aren't in it. *Restore a backup…*, there or on the first
   page of the setup, puts it back. On a new computer Veil logs in to the account
@@ -128,6 +138,7 @@ out directly. Only programs on this computer can use the proxy.
 | uTP and DHT (UDP) | One UDP socket inside the tunnel |
 | Trackers, metadata, web seeds | Dialers and sockets from the tunnel, no proxy |
 | DNS, from any code | `tunnel.GuardDNS` replaces the process resolver; with no tunnel, lookups fail |
+| Searches | Asked through the tunnel, and only once the exit check has passed; stopped when the VPN goes off. No cookies |
 | UPnP / NAT-PMP | Off (they talk to the home router) |
 | Local peer discovery | Off (it multicasts on the home network) |
 | WebTorrent / WebRTC | Off (own sockets, ICE) |
@@ -138,6 +149,38 @@ The PIN or password becomes a key through Argon2id, and XChaCha20-Poly1305
 encrypts the settings with it, inside Windows' own encryption. Someone who
 copies the file can't try out PINs without your Windows login too. It doesn't
 protect against a program running as you while Veil is unlocked.
+
+## Describing a search site
+
+A site can be used if it answers a search with JSON (a common data format) that has each torrent's name,
+infohash and seeders. A `.veilsearch` file without a password looks like this:
+
+```json
+{
+  "kind": "veil search sites",
+  "version": 1,
+  "sites": [
+    {
+      "name": "Example",
+      "url": "https://search.example/api?q={query}",
+      "results": "data.items",
+      "fields": {
+        "name": "title",
+        "hash": "infohash",
+        "magnet": "magnet",
+        "size": "bytes",
+        "seeders": "seeders",
+        "leechers": "leechers"
+      }
+    }
+  ]
+}
+```
+
+`{query}` is where the search words go. `results` is where the list of
+torrents is, with dots between the names; leave it out when the answer is the
+list itself. `magnet`, `size` and `leechers` are optional. The address must
+start with `https://`. A file can't hold code, only addresses and names.
 
 ## Checking it
 
@@ -157,7 +200,9 @@ it through the same code as to Mullvad. Behind it is a small fake internet that
 never reaches the real one: the exit check, a DNS server that knows no names,
 and a seeder sharing a sample download at 4 MB/s. Veil logs the sample's magnet
 link; pass it on the command line to see the add dialog. `-fakeadd` adds the
-sample straight away, and `-view details` opens its details page.
+sample straight away, and `-view details` opens its details page. It also
+writes a file with two made-up search sites and logs where; pass the file on the
+command line to import it.
 
 ```sh
 go run . -fakevpn -fakeadd

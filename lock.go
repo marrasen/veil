@@ -16,6 +16,7 @@ import (
 	"github.com/marrasen/gunim/widget"
 
 	"github.com/marrasen/veil/engine"
+	"github.com/marrasen/veil/search"
 	"github.com/marrasen/veil/settings"
 )
 
@@ -46,6 +47,9 @@ const (
 	askBackup    = "backup"
 	askRestore   = "restore"
 	askReset     = "reset"
+	// Sharing search sites, and opening a file of them.
+	askShare     = "share"
+	askOpenSites = "sites"
 )
 
 // AskState is a dialog that asks for a PIN or password.
@@ -54,7 +58,7 @@ type AskState struct {
 	Kind string
 	// Current says to ask for the PIN in use as well.
 	Current bool
-	// File is the backup to restore.
+	// File is the backup to restore, or the search sites to open.
 	File    string
 	Problem string
 }
@@ -127,8 +131,12 @@ func (a *app) lockNow() {
 		if a.asked.ID != 0 {
 			_ = a.c.Unmount(askID(a.asked.ID))
 		}
+		if a.importing.ID != 0 {
+			_ = a.c.Unmount(importID(a.importing.ID))
+		}
 	}
-	a.offerShown, a.asked = 0, AskState{}
+	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
+	a.forgetSearch()
 	a.locked, a.unlocking, a.lockSays, a.lockTries = true, false, "", 0
 	a.detail, a.notice, a.serverFilter = "", "", ""
 	a.mount("lock")
@@ -192,6 +200,7 @@ func (a *app) unlock(pin string) {
 func (a *app) reset() {
 	a.disconnect()
 	a.wiped = true
+	a.forgetSearch()
 	err := engine.ForgetAll(a.stateDir)
 	s, derr := settings.Delete()
 	err = errors.Join(err, derr, os.RemoveAll(filepath.Join(a.stateDir, "incoming")))
@@ -247,8 +256,7 @@ func (a *app) answered(in SecretAnswer) {
 		return
 	}
 	a.asked = AskState{}
-	lock, s, c := a.lock, a.s, a.c
-	s.Folders = append([]settings.Folder(nil), s.Folders...)
+	lock, s, c := a.lock, a.s.Clone(), a.c
 	// again asks once more, saying what was wrong.
 	again := func(why string) {
 		a.post(func(a *app) {
@@ -301,6 +309,44 @@ func (a *app) answered(in SecretAnswer) {
 				}
 				a.publish()
 			})
+		case askShare:
+			b, err := settings.Share(s.Sites, in.New)
+			if err != nil {
+				again(err.Error())
+				return
+			}
+			path, err := c.SaveFile(a.ctx, driver.SaveOptions{
+				Title: "Share your search sites", Name: "Search sites" + shareExt,
+				Filters: []driver.FileFilter{{Name: "Veil search sites", Patterns: []string{"*" + shareExt}}},
+			})
+			if err != nil || path == "" {
+				return
+			}
+			if filepath.Ext(path) == "" {
+				path += shareExt
+			}
+			err = settings.WriteFile(path, b)
+			a.post(func(a *app) {
+				a.notice = "Saved to " + path + ". Your friends import it under Search → Sites, or drop it on Veil's window."
+				if err != nil {
+					a.notice = "Couldn't write the file: " + err.Error()
+				}
+				a.publish()
+			})
+		case askOpenSites:
+			b, err := readShareFile(q.File)
+			var sites []search.Source
+			if err == nil {
+				sites, err = settings.ReadShare(b, in.New)
+			}
+			switch {
+			case errors.Is(err, settings.ErrWrongPassword):
+				again("That password doesn't open this file, or the file is damaged.")
+			case err != nil:
+				again("Couldn't import it: " + err.Error() + ".")
+			default:
+				a.post(func(a *app) { a.offerSites(sites); a.publish() })
+			}
 		case askRestore:
 			b, err := readBackupFile(q.File)
 			var back settings.Settings
@@ -505,6 +551,14 @@ func buildAsk(s AskState) *widget.Dialog {
 		title, ok = "Restore "+filepath.Base(s.File), "Restore"
 		about = "The backup's settings replace the ones Veil has now. Your downloads, and this computer's PIN or password, stay as they are."
 		ic = icon.ArchiveRestore
+	case askShare:
+		title, ok, newLabel, least = "Share your search sites", "Choose where…", "Password (optional)", settings.MinBackupPassword
+		about = fmt.Sprintf("The file holds your search sites, to import in a friend's Veil. Nothing else is in it: not your account, your favorites or your downloads.\n\nWith a password, of at least %d characters, only those who have it can open the file. Without one, anyone who gets the file can read the addresses.", settings.MinBackupPassword)
+		ic = icon.Share2
+	case askOpenSites:
+		title, ok = "Open "+filepath.Base(s.File), "Open"
+		about = "This file of search sites has a password. Ask whoever gave it to you."
+		ic = icon.Globe
 	case askReset:
 		title, ok = "Start over without the PIN?", "Delete and start over"
 		about = "The settings can't be read without the PIN or password. Veil deletes them and its list of downloads, stops the VPN, and you set it up again. The downloaded files stay.\n\nIf you have a backup, you can restore it afterwards. This computer's old device stays on your Mullvad account until you remove it there."
@@ -535,6 +589,8 @@ func buildAsk(s AskState) *widget.Dialog {
 		fresh, repeat = secret(newLabel), secret("Again")
 	case s.Kind == askRestore:
 		fresh = secret("Backup password")
+	case s.Kind == askOpenSites:
+		fresh = secret("Password")
 	}
 	if len(form.Children()) > 0 {
 		parts = append(parts, form)
@@ -544,7 +600,12 @@ func buildAsk(s AskState) *widget.Dialog {
 	d.Body = &askBody{Flex: body, form: form}
 	d.Width = 520
 	d.SetButtons(ok, "Cancel")
-	d.Check = func() string { return checkSecrets(current, fresh, repeat, least) }
+	d.Check = func() string {
+		if s.Kind == askShare && fresh.Text() == "" && repeat.Text() == "" {
+			return "" // no password, as the dialog says it may be
+		}
+		return checkSecrets(current, fresh, repeat, least)
+	}
 	d.OnAccept = func(*gunim.UI) gunim.Intent {
 		return SecretAnswer{ID: s.ID, Current: textOf(current), New: textOf(fresh)}
 	}

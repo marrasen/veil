@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/marrasen/veil/engine"
 	"github.com/marrasen/veil/mullvad"
 	"github.com/marrasen/veil/proxy"
+	"github.com/marrasen/veil/search"
 	"github.com/marrasen/veil/settings"
 	"github.com/marrasen/veil/tunnel"
 )
@@ -109,6 +111,14 @@ type app struct {
 	detail  string
 	history map[string]*speedLog
 	histAt  time.Time
+	// find is the search under way or the last one, and web the VPN's
+	// HTTP client it uses, or nil while the VPN is off.
+	find finder
+	web  *http.Client
+	// importing is the open dialog that asks about search sites in a
+	// file, or has no ID, and importSeq numbers them.
+	importing ImportState
+	importSeq int
 	// fake is the fake VPN, with -fakevpn.
 	fake *fakeVPN
 	// forgotten are downloads removed while no engine ran. An engine
@@ -257,7 +267,7 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 // startView is the view Veil opens on once it is set up and unlocked.
 func startView() string {
 	switch devView {
-	case "browser", "servers":
+	case "browser", "servers", "search", "sites":
 		return devView
 	}
 	return "main"
@@ -268,7 +278,7 @@ func (a *app) startUp() {
 	if a.fake != nil && fakeAddFlag {
 		a.pending = append(a.pending, pendingLink{link: a.fake.sample.Magnet, hash: a.fake.sample.Hash, dir: a.s.Folder})
 	}
-	if devView == "" || devView == "details" {
+	if devView == "" || devView == "details" || devView == "search" {
 		a.connect()
 	}
 }
@@ -295,7 +305,7 @@ func (a *app) show() {
 // windowClosed keeps Veil running in the tray, once it is set up.
 func (a *app) windowClosed() {
 	a.c = gunim.Client{}
-	a.offerShown, a.asked = 0, AskState{}
+	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
 	if a.locked {
 		return
 	}
@@ -335,6 +345,10 @@ func (a *app) state(view string) any {
 		return a.serversState()
 	case "details":
 		return a.detailsState()
+	case "search":
+		return a.searchState()
+	case "sites":
+		return SitesState{Sites: slices.Clone(a.s.Sites), Prefer4K: a.s.Prefer4K, Notice: a.notice}
 	}
 	return a.mainState()
 }
@@ -342,6 +356,9 @@ func (a *app) state(view string) any {
 func (a *app) handle(in gunim.Intent) {
 	if a.locked {
 		a.handleLocked(in)
+		return
+	}
+	if a.handleSearch(in) {
 		return
 	}
 	switch in := in.(type) {
@@ -840,6 +857,7 @@ func (a *app) connect() {
 				return
 			}
 			a.tun, a.eng = t, e
+			a.setWeb(t.HTTPClient(search.Timeout))
 			for _, h := range a.forgotten {
 				_ = e.Remove(h, false)
 			}
@@ -918,6 +936,7 @@ func (a *app) disconnect() {
 		a.eng.Close()
 		a.eng = nil
 	}
+	a.setWeb(nil)
 	if a.tun != nil {
 		a.tun.Close()
 		a.tun = nil
@@ -931,6 +950,7 @@ func (a *app) disconnect() {
 // refresh shows the downloads as they stand, watches the tunnel, and
 // tells of downloads that finish.
 func (a *app) refresh() {
+	listed := len(a.shown)
 	if a.eng != nil {
 		a.shown = a.eng.Snapshot()
 		for _, t := range a.shown {
@@ -973,6 +993,11 @@ func (a *app) refresh() {
 	switch a.view {
 	case "main", "browser", "details":
 		a.publish()
+	case "search":
+		// Only what is in Veil changes by itself.
+		if len(a.shown) != listed {
+			a.publish()
+		}
 	}
 }
 

@@ -91,7 +91,9 @@ func buildMain(MainState) *mainView {
 	v.vpn = widget.NewStatusSwitch("")
 	v.vpn.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return SwitchVPN{On: on} }
 	spacer := widget.NewSpacer()
-	head := widget.Row(shield, name, spacer, v.vpn).Grow(spacer, 1)
+	find := plain("Search", icon.Search, OpenSearch{})
+	find.Tooltip = "Search for torrents"
+	head := widget.Row(shield, name, spacer, find, v.vpn).Grow(spacer, 1)
 	head.Cross = widget.CrossCenter
 
 	v.exit = widget.NewLabel("")
@@ -264,6 +266,7 @@ func (v *mainView) showMenus(s MainState) {
 	}{
 		{"&File", []entry{
 			{widget.MenuItem{Label: "&Open .torrent file…", Icon: icon.FileUp}, ChooseTorrents{}},
+			{widget.MenuItem{Label: "&Search for torrents…", Icon: icon.Search}, OpenSearch{}},
 			{widget.MenuItem{Label: "&Add a download folder…", Icon: icon.FolderPlus}, AddFolder{}},
 			{widget.MenuItem{Label: "&Lock Veil", Hint: lockHint(s.HasLock), Icon: icon.Lock, Disabled: !s.HasLock, Break: true}, LockVeil{}},
 			{widget.MenuItem{Label: "&Close window", Hint: "Keeps downloading", Icon: icon.X}, CloseWindow{}},
@@ -272,6 +275,7 @@ func (v *mainView) showMenus(s MainState) {
 		{"&Settings", []entry{
 			{widget.MenuItem{Label: "&Location…", Icon: icon.MapPin}, OpenServers{}},
 			{widget.MenuItem{Label: "&Browser proxy and torrent links…", Icon: icon.Globe}, OpenBrowserSetup{}},
+			{widget.MenuItem{Label: "Search s&ites…", Icon: icon.Search}, OpenSites{}},
 			{widget.MenuItem{Label: "&Staging folder…", Hint: stagingHint(s.Staging), Icon: icon.FolderInput, Break: true}, ChooseStaging{}},
 			{widget.MenuItem{Label: "Download straight to the &folder", Disabled: s.Staging == ""}, ClearStaging{}},
 			{widget.MenuItem{Label: "&Delete .torrent files once added", Checked: !s.KeepTorrentFiles, Break: true}, KeepTorrents{On: !s.KeepTorrentFiles}},

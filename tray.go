@@ -32,6 +32,7 @@ func (a *app) openWindow() error {
 	registerAdd(w)
 	registerDetails(w)
 	registerLock(w)
+	registerSearch(w)
 	a.c = w.Client()
 	if err := a.c.Mount(gunim.Root, gunim.ID(a.view), a.view, a.state(a.view)); err != nil {
 		return err

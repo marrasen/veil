@@ -20,7 +20,7 @@ func linkArgs(args []string) []string {
 		switch {
 		case strings.HasPrefix(strings.ToLower(a), "magnet:"):
 			out = append(out, a)
-		case strings.EqualFold(filepath.Ext(a), ".torrent"):
+		case strings.EqualFold(filepath.Ext(a), ".torrent"), strings.EqualFold(filepath.Ext(a), shareExt):
 			if fi, err := os.Stat(a); err == nil && fi.Mode().IsRegular() {
 				out = append(out, a)
 			}

@@ -95,6 +95,10 @@ func (a *app) offerMagnet(uri string) {
 // offerFile queues a .torrent file. Veil reads it into a copy of its own
 // at once: a browser deletes its copy when it closes.
 func (a *app) offerFile(path string) {
+	if strings.EqualFold(filepath.Ext(path), shareExt) {
+		a.importSites(path)
+		return
+	}
 	if !strings.EqualFold(filepath.Ext(path), ".torrent") {
 		a.notice = filepath.Base(path) + " isn't a .torrent file."
 		return
@@ -259,7 +263,7 @@ func buildAdd(s AddState) *widget.Dialog {
 	v.waits.Size, v.waits.Color, v.waits.LineHeight = smallText, warnInk, 18
 	body := widget.Column(detail, to, v.radio, v.staging, v.waits)
 	body.Cross = widget.CrossStretch
-	d.Body = body
+	d.Body = &addBody{Flex: body, radio: v.radio}
 	d.SetButtons("Download", "Cancel")
 	d.AddAction("Add a folder…", widget.Sends(OfferFolder{ID: s.ID}))
 	d.OnAccept = func(*gunim.UI) gunim.Intent {
@@ -278,6 +282,15 @@ func buildAdd(s AddState) *widget.Dialog {
 	showAdd(d, s, nil)
 	return d
 }
+
+// addBody is the add dialog's words and folders. It tells the dialog of the
+// folders, so it opens with the keyboard there and Tab reaches them.
+type addBody struct {
+	*widget.Flex
+	radio *widget.RadioGroup
+}
+
+func (b *addBody) Focusables() []gunim.Node { return []gunim.Node{b.radio} }
 
 func showAdd(d *widget.Dialog, s AddState, u *gunim.UI) {
 	v := addParts[d]
