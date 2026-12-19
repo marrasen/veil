@@ -79,6 +79,7 @@ func (a *app) openTab(id string) {
 		if s := a.sides[win]; s != nil {
 			s.c.ToFront()
 		}
+		a.tabsMoved()
 	} else {
 		a.addTab(id)
 	}

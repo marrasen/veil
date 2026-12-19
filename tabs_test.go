@@ -134,6 +134,16 @@ func TestWindowShowsTabs(t *testing.T) {
 	has("Another download", false)
 	has("Third download", true)
 
+	// Clicked again, a download whose tab is open behind comes to the front,
+	// and so does any other tab asked for again.
+	a.handle(OpenDetails{Hash: "aa"})
+	show()
+	has("Third download", false)
+	has("Pause", true)
+	a.openTab(tabDownloads)
+	show()
+	has("Third download", true)
+
 	// Side by side, the name stands still in both.
 	a.handle(dock.Move{ID: detailsPrefix + "aa", To: dock.Target{At: tabDownloads, Side: dock.Right}})
 	show()
