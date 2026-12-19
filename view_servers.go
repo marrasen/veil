@@ -18,18 +18,10 @@ type serversView struct {
 	says    *widget.Label
 }
 
-func registerServers(w *gunim.Window) {
-	registerScreen(w, "servers", depthPage, buildServers, (*serversView).show)
-}
-
-func buildServers(ServersState) *serversView {
+func newServers() *serversView {
 	v := &serversView{}
-	back := widget.NewIconButton(icon.ArrowLeft, "Back")
-	back.OnClick = widget.Sends(CloseServers{})
 	title := widget.NewLabel("Location")
 	title.Size = titleText
-	head := widget.Row(back, title)
-	head.Cross = widget.CrossCenter
 
 	about := widget.NewLabel("Where your downloads and browsing seem to come from. Veil picks a Mullvad server there, and a fresh one each time it connects.")
 	about.Color, about.LineHeight = faintInk, 20
@@ -54,7 +46,7 @@ func buildServers(ServersState) *serversView {
 	listCol.Cross = widget.CrossStretch
 	scroll := widget.NewScroll(listCol)
 
-	col := widget.Column(head, about, v.search, v.says, scroll).Grow(scroll, 1)
+	col := widget.Column(title, about, v.search, v.says, scroll).Grow(scroll, 1)
 	col.Cross = widget.CrossStretch
 	v.Flex = widget.Column(widget.NewPad(widget.NewSized(col, 620, 0)))
 	v.Flex.Cross = widget.CrossCenter

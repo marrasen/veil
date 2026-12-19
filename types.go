@@ -6,6 +6,7 @@ import (
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/theme"
+	"github.com/marrasen/gunim/widget/dock"
 
 	"github.com/marrasen/veil/engine"
 	"github.com/marrasen/veil/mullvad"
@@ -92,6 +93,14 @@ type (
 		HasLock bool
 		// Net is what the status bar shows.
 		Net NetState
+
+		// Tabs are the tabs, and Layout where they stand, which a window
+		// shows again as Rev changes. As Front changes, FrontTab comes to
+		// the front.
+		Tabs       []Tab
+		Layout     dock.Layout
+		Rev, Front int
+		FrontTab   string
 	}
 
 	// NetState is how the browser proxy and the torrent network stand,
@@ -174,7 +183,6 @@ type (
 	AddFolder      struct{}
 	ForgetFolder   struct{ Path string }
 	OpenServers    struct{}
-	CloseServers   struct{}
 	FilterServers  struct{ Text string }
 	PickLocation   struct{ Location string }
 	QuitVeil       struct{}
@@ -216,7 +224,6 @@ func init() {
 	gunim.RegisterType[AddFolder]("veil.addfolder")
 	gunim.RegisterType[ForgetFolder]("veil.forgetfolder")
 	gunim.RegisterType[OpenServers]("veil.openservers")
-	gunim.RegisterType[CloseServers]("veil.closeservers")
 	gunim.RegisterType[FilterServers]("veil.filterservers")
 	gunim.RegisterType[PickLocation]("veil.picklocation")
 	gunim.RegisterType[QuitVeil]("veil.quit")

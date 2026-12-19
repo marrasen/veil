@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
@@ -11,33 +11,36 @@ import (
 	"github.com/marrasen/gunim/input"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
+	"github.com/marrasen/gunim/widget/dock"
 
-	"github.com/marrasen/veil/engine"
 	"github.com/marrasen/veil/settings"
 )
 
-// mainView is the window after setup: the menu bar, the VPN's state, a
-// field for magnet links, the downloads, and the status bar.
+// mainView is a window after setup: the tabs, and in the main window what
+// is always there round them, which is the menu bar, the VPN's state and
+// the status bar. Windows dragged out have the tabs alone.
 type mainView struct {
 	*widget.Flex
 	bar *widget.Menubar
 	// picks are what each menu's items send, as last shown.
 	picks   [][]gunim.Intent
+	mark    *mark
 	vpn     *widget.StatusSwitch
 	exit    *widget.Label
-	magnet  *widget.TextField
-	list    *widget.List
-	empty   *widget.Fold
-	notice  *widget.Label
-	status  *statusBar
-	add     *widget.Button
-	openBtn *widget.Button
 	place   *widget.Button
-	folders *widget.MenuButton
-	// cur is the folder new downloads go to, and choices the folders
-	// the menu lists, as last shown.
-	cur     string
-	choices []string
+	notice  *widget.Label
+	noticeF *widget.Fold
+	status  *statusBar
+
+	dock  *dock.Dock
+	panes map[string]gunim.Node
+	// state is the last the application sent, and tabs its tabs by name.
+	// stale are those with something newer than their pane shows: one
+	// behind another is brought up to date as it comes to the front.
+	state      MainState
+	tabs       map[string]Tab
+	stale      map[string]bool
+	rev, front int
 	// clip is the clipboard's text when last looked at, so a magnet link
 	// on it is offered once.
 	clip        string
@@ -48,8 +51,23 @@ type mainView struct {
 // Handle with something focused: then Veil looks for a magnet link on
 // the clipboard.
 func (v *mainView) CatchKey(e input.Event, u *gunim.UI) bool {
-	if _, ok := e.(input.WindowFocusGained); ok {
+	switch e := e.(type) {
+	case input.WindowFocusGained:
 		v.checkClipboard(u)
+	case input.KeyPress:
+		if e.Mods != input.ModControl {
+			return false
+		}
+		switch e.Key {
+		case input.KeyT:
+			u.Send(v, OpenSearch{})
+			return true
+		case input.KeyW:
+			if id := v.dock.Active(); id != "" && id != tabDownloads {
+				u.Send(v, dock.Close{ID: id})
+			}
+			return true
+		}
 	}
 	return false
 }
@@ -72,13 +90,49 @@ func (v *mainView) checkClipboard(u *gunim.UI) {
 	}
 }
 
-func registerMain(w *gunim.Window) {
-	registerScreen(w, "main", depthMain, buildMain, (*mainView).show)
+// registerMain registers the view of window win of the tabs, 0 for the main
+// one.
+func registerMain(w *gunim.Window, win int) {
+	registerScreen(w, "main", depthMain, func(MainState) *mainView { return newMain(win) }, (*mainView).show)
 	gunim.RegisterView(w, "remove", buildRemove, nil)
 }
 
-func buildMain(MainState) *mainView {
-	v := &mainView{}
+func newMain(win int) *mainView {
+	v := &mainView{panes: map[string]gunim.Node{}, tabs: map[string]Tab{}, stale: map[string]bool{}, rev: -1}
+	v.notice = widget.NewLabel("")
+	v.notice.Size, v.notice.Fades = smallText, true
+	ok := widget.NewIconButton(icon.X, "Hide this")
+	ok.OnClick = widget.Sends(CloseNotice{})
+	noticeRow := widget.Row(v.notice, ok).Grow(v.notice, 1)
+	noticeRow.Cross = widget.CrossCenter
+	v.noticeF = widget.NewFold(inset(noticeRow, 0, 8, 4, 16), false)
+
+	v.dock = dock.NewDock(win)
+	v.dock.Content = v.pane
+	v.dock.Face = v.face
+	v.dock.Plus, v.dock.Keys, v.dock.Maximize = true, true, true
+	v.dock.OnChange = func(c dock.Change, u *gunim.UI) gunim.Intent {
+		v.freshen(u)
+		return c
+	}
+	v.dock.OnMax = func(_ string, u *gunim.UI) gunim.Intent {
+		v.freshen(u)
+		return nil
+	}
+	tabs := inset(v.dock, 4, 8, 8, 8)
+	if win != 0 {
+		v.Flex = widget.Column(v.noticeF, tabs)
+	} else {
+		v.status = newStatusBar()
+		v.Flex = widget.Column(v.menus(), v.head(), v.noticeF, tabs, widget.NewDivider(), v.status)
+	}
+	v.Flex.Grow(tabs, 1)
+	v.Flex.Cross = widget.CrossStretch
+	v.Flex.Gap = theme.Fixed[float32](0)
+	return v
+}
+
+func (v *mainView) menus() gunim.Node {
 	v.bar = widget.NewMenubar()
 	v.bar.OnPick = func(menu, item int, _ *gunim.UI) gunim.Intent {
 		if menu < len(v.picks) && item < len(v.picks[menu]) {
@@ -86,103 +140,208 @@ func buildMain(MainState) *mainView {
 		}
 		return nil
 	}
-	shield := widget.NewIcon(icon.ShieldCheck, "")
+	return v.bar
+}
+
+// head is the row under the menu bar: Veil's mark, which shows how the VPN
+// stands, where the internet sees you, and the switch.
+func (v *mainView) head() gunim.Node {
+	v.mark = newMark()
+	v.mark.Size = 40
 	name := widget.NewLabel("Veil")
 	name.Size = widget.HeadingSize
-	v.vpn = widget.NewStatusSwitch("")
-	v.vpn.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return SwitchVPN{On: on} }
-	spacer := widget.NewSpacer()
-	find := plain("Search", icon.Search, OpenSearch{})
-	find.Tooltip = "Search for torrents"
-	head := widget.Row(shield, name, spacer, find, v.vpn).Grow(spacer, 1)
-	head.Cross = widget.CrossCenter
-
 	v.exit = widget.NewLabel("")
 	v.exit.Size, v.exit.Color, v.exit.Fades = smallText, faintInk, true
+	words := widget.Column(name, v.exit)
+	words.Cross, words.Gap = widget.CrossStretch, theme.Fixed[float32](1)
 	v.place = widget.NewButton("")
-	v.place.Icon, v.place.Ghost, v.place.Small, v.place.Chevron = icon.MapPin, true, true, true
+	v.place.Icon, v.place.Ghost, v.place.Small = icon.MapPin, true, true
+	v.place.Tooltip = "Choose another location"
 	v.place.OnClick = widget.Sends(OpenServers{})
-	spacer0 := widget.NewSpacer()
-	exitRow := widget.Row(v.exit, spacer0, v.place).Grow(v.exit, 1)
-	exitRow.Cross = widget.CrossCenter
+	find := plain("Search", icon.Search, OpenSearch{})
+	find.Tooltip = "Search for torrents in a new tab"
+	v.vpn = widget.NewStatusSwitch("")
+	v.vpn.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return SwitchVPN{On: on} }
+	row := widget.Row(v.mark, words, v.place, find, v.vpn).Grow(words, 1)
+	row.Cross = widget.CrossCenter
+	return inset(row, 10, 16, 6, 14)
+}
 
-	v.magnet = widget.NewTextField()
-	v.magnet.Placeholder = "Paste a magnet link and press Enter"
-	v.magnet.Icon = icon.Magnet
-	v.magnet.Clearable = true
-	v.magnet.OnCommit = func(text string, u *gunim.UI) gunim.Intent {
-		if strings.TrimSpace(text) == "" {
-			return nil
-		}
-		v.magnet.SetText("", u)
-		return AddMagnet{URI: text}
+// inset is n with room round it.
+func inset(n gunim.Node, top, right, bottom, left float32) *widget.Pad {
+	p := widget.NewPad(n)
+	p.Padding = theme.Fixed(geom.Insets{Top: top, Right: right, Bottom: bottom, Left: left})
+	return p
+}
+
+// pane makes what tab id shows.
+func (v *mainView) pane(id string) gunim.Node {
+	if n := v.panes[id]; n != nil {
+		return n
 	}
-	v.add = widget.NewButton("Add")
-	v.add.Kind = widget.ButtonPrimary
-	v.add.OnClick = func(u *gunim.UI) gunim.Intent {
-		text := v.magnet.Text()
-		if strings.TrimSpace(text) == "" {
-			return nil
-		}
-		v.magnet.SetText("", u)
-		return AddMagnet{URI: text}
+	var n gunim.Node
+	switch kind := tabKind(id); kind {
+	case tabDownloads:
+		n = newDownloads()
+	case tabServers:
+		n = newServers()
+	case tabBrowser:
+		n = newBrowser()
+	case tabSites:
+		n = newSites()
+	case searchPrefix:
+		n = newSearchView(id)
+	case detailsPrefix:
+		n = newDetails(strings.TrimPrefix(id, kind))
+	default:
+		return nil
 	}
-	v.openBtn = plain("Open .torrent…", icon.FileUp, ChooseTorrents{})
-	v.folders = widget.NewMenuButton("", nil)
-	v.folders.Icon = icon.Folder
-	v.folders.OnPick = func(i int, _ *gunim.UI) gunim.Intent {
-		i-- // the caption
+	v.panes[id] = n
+	v.stale[id] = true
+	return n
+}
+
+// face is how a tab looks.
+func (v *mainView) face(n *dock.Node) dock.Face {
+	t := v.tabs[n.ID]
+	f := dock.Face{Title: t.Title, Badge: t.Badge, Closable: n.ID != tabDownloads}
+	switch t.Tone {
+	case PhaseFailed:
+		f.BadgeInk = &warnInk
+	case PhaseWorking:
+		f.BadgeInk = &faintInk
+	}
+	switch tabKind(n.ID) {
+	case tabDownloads:
+		f.Icon = icon.Download
+	case tabServers:
+		f.Icon = icon.MapPin
+	case tabBrowser:
+		f.Icon = icon.Globe
+	case tabSites:
+		f.Icon = icon.ListChecks
+	case searchPrefix:
+		f.Icon = icon.Search
+	case detailsPrefix:
 		switch {
-		case i < len(v.choices):
-			return PickFolder{Path: v.choices[i]}
-		case i == len(v.choices):
-			return AddFolder{}
-		case i == len(v.choices)+1:
-			return RevealTorrent{Dir: v.cur}
+		case t.Held:
+			f.Icon = icon.TriangleAlert
+		case t.Done:
+			f.Icon = icon.CircleCheck
+		case t.Paused:
+			f.Icon = icon.Pause
 		default:
-			return ForgetFolder{Path: v.cur}
+			f.Icon = icon.FileDown
 		}
 	}
-	addRow := widget.Row(v.magnet, v.folders, v.add, v.openBtn).Grow(v.magnet, 1)
-	addRow.Cross = widget.CrossCenter
+	return f
+}
 
-	v.notice = widget.NewLabel("")
-	v.notice.Size, v.notice.Fades = smallText, true
-
-	v.list = widget.NewList()
-	v.list.OnActivate = func(k widget.Key, _ *gunim.UI) gunim.Intent { return OpenDetails{Hash: string(k)} }
-	emptyText := widget.NewLabel("Nothing downloading yet. Paste a magnet link above, or drop .torrent files anywhere here.")
-	emptyText.Color = faintInk
-	emptyText.Align = 1
-	v.empty = widget.NewFold(widget.NewPad(emptyText), true)
-	listCol := widget.Column(v.empty, v.list)
-	listCol.Cross = widget.CrossStretch
-	listCol.PartGaps = true
-	scroll := widget.NewScroll(listCol)
-
-	drop := widget.NewDropZone(scroll)
-	drop.Spot = func(d input.Drop, u *gunim.UI) (widget.DropSpot, bool) {
-		b, ok := u.Bounds(drop)
-		if len(d.Paths) == 0 || !ok {
-			return widget.DropSpot{}, false
+// freshen brings the panes in front up to date.
+func (v *mainView) freshen(u *gunim.UI) {
+	for _, id := range v.dock.Shown() {
+		n := v.pane(id)
+		if n == nil || !v.stale[id] {
+			continue
 		}
-		return widget.DropSpot{Key: "torrents", Rect: geom.Rect{Max: b.Size().Point()}, Radius: 10}, true
+		// A list takes new rows only once it is in the window.
+		u.Insert(v.dock, n)
+		v.stale[id] = !v.fill(n, v.tabs[id], u)
 	}
-	drop.OnDrop = func(_ widget.DropSpot, d input.Drop, _ *gunim.UI) gunim.Intent {
-		return FilesDropped{Paths: d.Paths}
-	}
+}
 
-	col := widget.Column(head, exitRow, addRow, v.notice, drop).Grow(drop, 1)
-	col.Cross = widget.CrossStretch
-	body := widget.NewPad(col)
-	v.status = newStatusBar()
-	v.Flex = widget.Column(v.bar, body, widget.NewDivider(), v.status).Grow(body, 1)
-	v.Flex.Cross = widget.CrossStretch
-	v.Flex.Gap = theme.Fixed[float32](0)
-	return v
+// fill shows t in its pane, and reports whether t says what to show: a tab
+// just picked doesn't until the application has heard of it.
+func (v *mainView) fill(n gunim.Node, t Tab, u *gunim.UI) bool {
+	switch n := n.(type) {
+	case *downloadsView:
+		n.show(v.state, u)
+		return true
+	case *searchView:
+		if t.Search != nil && t.Search != n.cur {
+			n.cur = t.Search
+			n.show(*t.Search, u)
+		}
+		return t.Search != nil
+	case *detailsView:
+		if t.Details != nil {
+			n.show(*t.Details, u)
+		}
+		return t.Details != nil
+	case *serversView:
+		if t.Servers != nil {
+			n.show(*t.Servers, u)
+		}
+		return t.Servers != nil
+	case *browserView:
+		if t.Browser != nil {
+			n.show(*t.Browser, u)
+		}
+		return t.Browser != nil
+	case *sitesView:
+		if t.Sites != nil {
+			n.show(*t.Sites, u)
+		}
+		return t.Sites != nil
+	}
+	return true
 }
 
 func (v *mainView) show(s MainState, u *gunim.UI) {
+	v.state = s
+	if v.bar != nil {
+		v.showHead(s, u)
+		v.showMenus(s)
+		v.status.show(s.Net, s.VPN)
+		if !v.clipChecked && s.WatchClipboard {
+			v.clipChecked = true
+			v.checkClipboard(u)
+		}
+	}
+	if s.Notice != "" {
+		// Otherwise the words stay while the fold shuts over them.
+		v.notice.Text = s.Notice
+	}
+	v.noticeF.SetOpen(s.Notice != "", u)
+
+	looks := len(s.Tabs) != len(v.tabs)
+	next := make(map[string]Tab, len(s.Tabs))
+	for _, t := range s.Tabs {
+		was := v.tabs[t.ID]
+		looks = looks || was.Title != t.Title || was.Badge != t.Badge || was.Tone != t.Tone ||
+			was.Paused != t.Paused || was.Held != t.Held || was.Done != t.Done
+		if t.Search == nil {
+			// Behind another tab, it keeps what it last said.
+			t.Search = was.Search
+		}
+		next[t.ID] = t
+		v.stale[t.ID] = true
+	}
+	v.tabs = next
+	switch {
+	case s.Rev != v.rev:
+		v.rev = s.Rev
+		v.dock.SetLayout(s.Layout, u)
+	case looks:
+		v.dock.Refresh(u)
+	}
+	for id := range v.panes {
+		if win, ok := s.Layout.Where(id); !ok || win != v.dock.Win() {
+			delete(v.panes, id)
+			delete(v.stale, id)
+		}
+	}
+	if s.Front != v.front {
+		v.front = s.Front
+		if slices.Contains(v.dock.Shown(), s.FrontTab) {
+			v.dock.SetActive(s.FrontTab, u)
+		}
+	}
+	v.freshen(u)
+	u.Invalidate()
+}
+
+func (v *mainView) showHead(s MainState, u *gunim.UI) {
 	switch s.VPN {
 	case PhaseDone:
 		v.vpn.Label, v.vpn.Ink = "Protected", goodInk
@@ -197,6 +356,7 @@ func (v *mainView) show(s MainState, u *gunim.UI) {
 		v.vpn.SetChecked(false, u)
 		v.vpn.SetBusy(false, u)
 	}
+	v.mark.set(s.VPN, u)
 	switch {
 	case s.Problem != "":
 		v.exit.Text, v.exit.Color = s.Problem, badInk
@@ -207,44 +367,16 @@ func (v *mainView) show(s MainState, u *gunim.UI) {
 	default:
 		v.exit.Text, v.exit.Color = "Veil is offline. Turn the switch on to connect.", faintInk
 	}
-	if !v.clipChecked && s.WatchClipboard && u != nil {
-		v.clipChecked = true
-		v.checkClipboard(u)
-	}
-
-	v.notice.Text = s.Notice
 	v.place.Label = s.Location
-	v.showFolders(s)
-	v.showMenus(s)
-	v.status.show(s.Net, s.VPN)
-	v.empty.SetOpen(len(s.Torrents) == 0, u)
-	widget.Sync(v.list, u, s.Torrents,
-		func(t engine.Status) widget.Key { return widget.Key(t.Hash) },
-		newTorrentRow, (*torrentRow).set)
-	u.Invalidate()
 }
 
-// showFolders fills the folder menu: the folders to pick from, then
-// adding, opening and forgetting one.
-func (v *mainView) showFolders(s MainState) {
-	v.cur, v.choices = s.Folder, v.choices[:0]
-	name := ""
-	var items []widget.MenuItem
-	items = append(items, widget.MenuItem{Label: "Download to", Caption: true})
-	for _, f := range s.Folders {
-		v.choices = append(v.choices, f.Path)
-		items = append(items, widget.MenuItem{Label: f.Name, Hint: f.Path, Checked: f.Path == s.Folder})
-		if f.Path == s.Folder {
-			name = f.Name
-		}
+// Layout implements [gunim.Node].
+func (v *mainView) Layout(c gunim.Constraints, f gunim.Frame, kids gunim.Children) geom.Size {
+	theStage(f).beside = func(hash string) bool {
+		shown := v.dock.Shown()
+		return slices.Contains(shown, tabDownloads) && slices.Contains(shown, detailsPrefix+hash)
 	}
-	items = append(items,
-		widget.MenuItem{Label: "Add a folder…", Icon: icon.FolderPlus, Break: true},
-		widget.MenuItem{Label: "Open “" + name + "”", Icon: icon.FolderOpen},
-		widget.MenuItem{Label: "Remove “" + name + "” from the list", Icon: icon.FolderMinus, Disabled: len(s.Folders) < 2},
-	)
-	v.folders.SetItems(items)
-	v.folders.Label = name
+	return v.Flex.Layout(c, f, kids)
 }
 
 // showMenus fills the menu bar. It leaves an open menu as it is, since
@@ -267,7 +399,7 @@ func (v *mainView) showMenus(s MainState) {
 	}{
 		{"&File", []entry{
 			{widget.MenuItem{Label: "&Open .torrent file…", Icon: icon.FileUp}, ChooseTorrents{}},
-			{widget.MenuItem{Label: "&Search for torrents…", Icon: icon.Search}, OpenSearch{}},
+			{widget.MenuItem{Label: "New &search", Hint: "Ctrl+T", Icon: icon.Search}, OpenSearch{}},
 			{widget.MenuItem{Label: "&Add a download folder…", Icon: icon.FolderPlus}, AddFolder{}},
 			{widget.MenuItem{Label: "&Lock Veil", Hint: lockHint(s.HasLock), Icon: icon.Lock, Disabled: !s.HasLock, Break: true}, LockVeil{}},
 			{widget.MenuItem{Label: "&Close window", Hint: "Keeps downloading", Icon: icon.X}, CloseWindow{}},
@@ -411,174 +543,4 @@ func (b *statusBar) show(n NetState, vpn Phase) {
 		b.torTip.Text = fmt.Sprintf("Since the VPN connected: %s downloaded, %s uploaded. %s being tried.",
 			size(n.DownTotal), size(n.UpTotal), plural(n.Connecting, "peer connection", "peer connections"))
 	}
-}
-
-// torrentRow is one download in the list.
-type torrentRow struct {
-	*widget.Card
-	name   *widget.Label
-	stats  *widget.Label
-	says   string
-	tick   *widget.Icon
-	tickF  *widget.Fold
-	done   bool
-	bar    *widget.ProgressBar
-	pause  *widget.IconButton
-	paused bool
-	// path is the download's file or folder, and dir the folder it
-	// goes in.
-	path, dir string
-}
-
-func newTorrentRow(t engine.Status) *torrentRow {
-	r := &torrentRow{name: widget.NewLabel(""), stats: widget.NewLabel(""), bar: widget.NewProgressBar()}
-	r.name.MaxLines = 1
-	r.stats.Size, r.stats.Color = smallText, faintInk
-	r.stats.Features = "tnum"
-	reveal := widget.NewIconButton(icon.FolderOpen, "Show in folder")
-	reveal.OnClick = func(*gunim.UI) gunim.Intent { return RevealTorrent{Path: r.path, Dir: r.dir} }
-	remove := widget.NewIconButton(icon.Trash2, "Remove")
-	remove.OnClick = func(*gunim.UI) gunim.Intent { return AskRemove{Hash: t.Hash, Name: r.name.Text} }
-	r.pause = widget.NewIconButton(icon.Pause, "Pause")
-	r.pause.OnClick = func(*gunim.UI) gunim.Intent { return PauseTorrent{Hash: t.Hash, On: !r.paused} }
-	r.tick = widget.NewIcon(icon.CircleCheck, "Complete")
-	r.tick.Color = goodInk
-	r.tickF = hFold(r.tick, false)
-	title := newFlyingTitle(t.Hash, r.name)
-	top := widget.Row(r.tickF, title, r.pause, reveal, remove).Grow(title, 1)
-	top.Cross, top.PartGaps = widget.CrossCenter, true
-	col := widget.Column(top, r.bar, r.stats)
-	col.Cross = widget.CrossStretch
-	r.Card = widget.NewCard(col)
-	r.set(t, nil)
-	return r
-}
-
-func (r *torrentRow) set(t engine.Status, u *gunim.UI) {
-	r.name.Text = t.Name
-	r.path, r.dir = t.Path, t.Dir
-	r.bar.Indeterminate = !t.HaveInfo && !t.Paused
-	r.bar.SetValue(float32(t.Progress()), u)
-	r.stats.Text = describe(t)
-	// New words fade in. The figures in them change every second, and don't.
-	r.stats.Fades = r.says != describeKind(t)
-	r.says = describeKind(t)
-	if t.Completed && !r.done && u != nil {
-		r.tick.DrawOn(500 * time.Millisecond)
-	}
-	r.done = t.Completed
-	r.tickF.SetOpen(t.Completed && !t.Held, u)
-	r.stats.Color = faintInk
-	if t.Problem != "" || t.Held {
-		r.stats.Color = badInk
-	}
-	r.paused = t.Paused
-	r.pause.Icon, r.pause.Tooltip = icon.Pause, "Pause"
-	if t.Paused {
-		r.pause.Icon, r.pause.Tooltip = icon.Play, "Resume"
-	}
-	if t.Held {
-		r.pause.Tooltip = "Download it anyway"
-	}
-	r.pause.Disabled = t.Moving
-}
-
-// describeKind tells apart the kinds of words describe gives.
-func describeKind(t engine.Status) string {
-	return fmt.Sprint(t.Problem, t.Held, t.Moving, t.Paused, t.HaveInfo, t.Completed)
-}
-
-func describe(t engine.Status) string {
-	switch {
-	case t.Problem != "":
-		return t.Problem
-	case t.Held:
-		return heldSays(t.Programs)
-	case t.Moving:
-		return "Complete · moving to " + t.Dir + "…"
-	case t.Paused && !t.HaveInfo:
-		return "Paused · waiting for the torrent's details"
-	case t.Paused:
-		return fmt.Sprintf("Paused · %.0f%% · %s of %s", t.Progress()*100, size(t.Done), size(t.Size))
-	}
-	peers := plural(t.Peers, "peer", "peers")
-	if !t.HaveInfo {
-		return "Finding the torrent's details from other peers… · " + peers
-	}
-	if t.Completed {
-		s := "Done · " + size(t.Size)
-		if t.UpRate >= 1024 {
-			s += " · sharing ↑ " + rate(t.UpRate)
-		}
-		return s + " · " + peers
-	}
-	s := fmt.Sprintf("%.0f%% · %s of %s · ↓ %s", t.Progress()*100, size(t.Done), size(t.Size), rate(t.DownRate))
-	if t.UpRate >= 1024 {
-		s += " ↑ " + rate(t.UpRate)
-	}
-	if t.DownRate > 1024 {
-		left := float64(t.Size-t.Done) / t.DownRate
-		s += " · " + eta(left)
-	}
-	return s + " · " + peers
-}
-
-// heldSays is why Veil stopped a download with programs in it.
-func heldSays(programs []string) string {
-	what := "a program, “" + programs[0] + "”"
-	if len(programs) > 1 {
-		what = fmt.Sprintf("%d programs, such as “%s”", len(programs), programs[0])
-	}
-	return "Stopped: it contains " + what + ". Films and shows never do, so it is likely malware. Don't open it. Remove it, unless you meant to download a program."
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, many)
-}
-
-func size(b int64) string {
-	f := float64(b)
-	switch {
-	case f >= 1<<30:
-		return fmt.Sprintf("%.2f GB", f/(1<<30))
-	case f >= 1<<20:
-		return fmt.Sprintf("%.1f MB", f/(1<<20))
-	case f >= 1<<10:
-		return fmt.Sprintf("%.0f kB", f/(1<<10))
-	}
-	return fmt.Sprintf("%d B", b)
-}
-
-func rate(r float64) string { return size(int64(r)) + "/s" }
-
-func eta(sec float64) string {
-	switch {
-	case sec < 90:
-		return "under 2 min left"
-	case sec < 3600:
-		return fmt.Sprintf("%.0f min left", sec/60)
-	case sec < 48*3600:
-		return fmt.Sprintf("%.1f h left", sec/3600)
-	}
-	return fmt.Sprintf("%.0f days left", sec/86400)
-}
-
-// buildRemove asks before a download goes, and whether its files do too.
-func buildRemove(s RemoveState) *widget.Dialog {
-	d := widget.NewDialog(fmt.Sprintf("Remove “%s”?", s.Name))
-	body := widget.NewLabel("Veil stops downloading and sharing it, and forgets it: its torrent file, magnet link and progress records are deleted.")
-	body.LineHeight = 20
-	files := widget.NewCheckbox("Also delete the downloaded files")
-	files.Detail = "They are deleted for good, not moved to the Recycle Bin. Without this they stay in your folder."
-	col := widget.Column(body, files)
-	col.Cross = widget.CrossStretch
-	d.Body = col
-	d.Danger = true
-	d.SetButtons("Remove", "Keep")
-	d.OnAccept = func(*gunim.UI) gunim.Intent { return ConfirmRemove{Hash: s.Hash, Files: files.Checked()} }
-	d.OnDismiss = widget.Sends(CancelRemove{})
-	return d
 }

@@ -49,7 +49,6 @@ type DetailsState struct {
 
 type (
 	OpenDetails  struct{ Hash string }
-	CloseDetails struct{}
 	PauseTorrent struct {
 		Hash string
 		On   bool
@@ -59,25 +58,21 @@ type (
 func init() {
 	gunim.RegisterType[DetailsState]("veil.details")
 	gunim.RegisterType[OpenDetails]("veil.opendetails")
-	gunim.RegisterType[CloseDetails]("veil.closedetails")
 	gunim.RegisterType[PauseTorrent]("veil.pause")
 }
 
-func registerDetails(w *gunim.Window) {
-	registerScreen(w, "details", depthPage, buildDetails, (*detailsView).show)
-}
-
-func (a *app) detailsState() DetailsState {
-	s := DetailsState{Hash: a.detail}
+// detailsState is how download hash stands.
+func (a *app) detailsState(hash string) DetailsState {
+	s := DetailsState{Hash: hash}
 	for _, t := range a.shown {
-		if t.Hash == a.detail {
+		if t.Hash == hash {
 			s.Found, s.Status = true, t
 		}
 	}
 	if a.eng != nil {
-		s.Files = a.eng.Files(a.detail)
+		s.Files = a.eng.Files(hash)
 	}
-	if l := a.history[a.detail]; l != nil {
+	if l := a.history[hash]; l != nil {
 		s.Down, s.Up, s.Samples = append([]float64(nil), l.down...), append([]float64(nil), l.up...), l.n
 	}
 	return s
@@ -103,23 +98,19 @@ type detailsView struct {
 	path, dir string
 }
 
-func buildDetails(s DetailsState) *detailsView {
-	v := &detailsView{hash: s.Hash}
-	back := widget.NewButton("Downloads")
-	back.Icon, back.Ghost, back.Small = icon.ArrowLeft, true, true
-	back.OnClick = widget.Sends(CloseDetails{})
+func newDetails(hash string) *detailsView {
+	v := &detailsView{hash: hash}
 	v.pause = widget.NewButton("Pause")
 	v.pause.Icon = icon.Pause
 	v.pause.OnClick = func(*gunim.UI) gunim.Intent { return PauseTorrent{Hash: v.hash, On: !v.paused} }
 	v.remove = widget.NewButton("Remove")
 	v.remove.Icon, v.remove.Ghost = icon.Trash2, true
 	v.remove.OnClick = func(*gunim.UI) gunim.Intent { return AskRemove{Hash: v.hash, Name: v.name.Text} }
-	spacer := widget.NewSpacer()
-	head := widget.Row(back, spacer, v.pause, v.remove).Grow(spacer, 1)
-
 	v.name = widget.NewLabel("")
 	v.name.Size, v.name.MaxLines = widget.HeadingSize, 2
-	title := newFlyingTitle(s.Hash, v.name)
+	title := newFlyingTitle(hash, v.name)
+	head := widget.Row(title, v.pause, v.remove).Grow(title, 1)
+	head.Cross = widget.CrossCenter
 	v.status = widget.NewLabel("")
 	v.status.Size, v.status.Color, v.status.Features = smallText, faintInk, "tnum"
 	folder := widget.NewIcon(icon.FolderOpen, "")
@@ -133,9 +124,6 @@ func buildDetails(s DetailsState) *detailsView {
 	v.upG = widget.NewLiveGraph(time.Second, historyLen)
 	v.upG.Label = func(x float64) string { return "↑ " + rate(x) }
 	v.upG.Ink = goodInk
-	v.downG.Fill(s.Down)
-	v.upG.Fill(s.Up)
-	v.samples = s.Samples
 	v.downG.SetRunning(true)
 	v.upG.SetRunning(true)
 	graphs := widget.Row(captioned("Download", v.downG), captioned("Upload", v.upG))
@@ -165,12 +153,11 @@ func buildDetails(s DetailsState) *detailsView {
 	filesCol := captioned("Files", v.table)
 	filesCol.Grow(v.table, 1)
 
-	col := widget.Column(head, title, v.status, whereRow, graphs, filesCol).Grow(filesCol, 1)
+	col := widget.Column(head, v.status, whereRow, graphs, filesCol).Grow(filesCol, 1)
 	col.Cross = widget.CrossStretch
 	pad := widget.NewPad(col)
 	v.Flex = widget.Column(pad).Grow(pad, 1)
 	v.Flex.Cross = widget.CrossStretch
-	v.show(s, nil)
 	return v
 }
 
@@ -212,6 +199,12 @@ func (v *detailsView) show(s DetailsState, u *gunim.UI) {
 	v.where.Text = t.Dir
 	if t.Path != "" {
 		v.where.Text = t.Path
+	}
+	if v.samples == 0 || s.Samples > v.samples+5 {
+		// Shown for the first time, or again after a while.
+		v.downG.Fill(s.Down)
+		v.upG.Fill(s.Up)
+		v.samples = s.Samples
 	}
 	// The samples since the page last showed slide in.
 	if s.Samples > v.samples && len(s.Down) > 0 {

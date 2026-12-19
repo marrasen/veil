@@ -61,11 +61,12 @@ func buildSetup(s SetupState) *setupView {
 
 	v.where = widget.NewLabel("")
 	v.where.Size, v.where.Color, v.where.Fades = smallText, faintInk, true
-	shield := widget.NewIcon(icon.ShieldCheck, "")
+	mark := newMark()
+	mark.still(PhaseDone)
 	name := widget.NewLabel("Veil")
 	name.Size = widget.HeadingSize
 	spacer := widget.NewSpacer()
-	head := widget.Row(shield, name, spacer, v.where).Grow(spacer, 1)
+	head := widget.Row(mark, name, spacer, v.where).Grow(spacer, 1)
 	head.Cross = widget.CrossCenter
 
 	col := widget.Column(head, widget.NewDivider(), v.pages).Grow(v.pages, 1)

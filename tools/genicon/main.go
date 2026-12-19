@@ -21,7 +21,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := png.Encode(f, art.Shield(256, art.Green)); err != nil {
+	if err := png.Encode(f, art.Mark(256, art.Green, 1)); err != nil {
 		log.Fatal(err)
 	}
 	if err := f.Close(); err != nil {

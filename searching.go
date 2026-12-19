@@ -35,7 +35,7 @@ const sameSearch = 2 * time.Minute
 // shareExt is what a file of search sites ends in.
 const shareExt = ".veilsearch"
 
-// finder is the search under way, or the last one.
+// finder is a tab's search under way, or the last one.
 type finder struct {
 	words string
 	// gen tells the answers of this search from a replaced one's, and
@@ -49,6 +49,9 @@ type finder struct {
 	ranked  ranking.Search
 	done    time.Time
 	says    string
+	// state is what the tab shows, or nil where it has to be worked out
+	// again.
+	state *SearchState
 }
 
 // SiteAnswer is how one site's part of a search went.
@@ -63,11 +66,12 @@ type SiteAnswer struct {
 // The search page's and the site page's state.
 type (
 	SearchState struct {
+		// Tab is the tab it is in.
+		Tab     string
 		Words   string
 		Running bool
 		// Says is why nothing was searched, or "".
 		Says     string
-		Notice   string
 		Answers  []SiteAnswer
 		HasSites bool
 		// Favorites are the searches the user keeps.
@@ -102,7 +106,6 @@ type (
 	SitesState struct {
 		Sites    []search.Source
 		Prefer4K bool
-		Notice   string
 	}
 
 	// ImportState is what the import dialog shows.
@@ -117,15 +120,13 @@ type (
 // Intents of the search pages.
 type (
 	OpenSearch     struct{}
-	CloseSearch    struct{}
-	StartSearch    struct{ Words string }
+	StartSearch    struct{ Tab, Words string }
 	FavoriteSearch struct {
 		Words string
 		On    bool
 	}
-	GetHit     struct{ Hash string }
+	GetHit     struct{ Tab, Hash string }
 	OpenSites  struct{}
-	CloseSites struct{}
 	SwitchSite struct {
 		Name string
 		On   bool
@@ -142,12 +143,10 @@ func init() {
 	gunim.RegisterType[SitesState]("veil.sites")
 	gunim.RegisterType[ImportState]("veil.import")
 	gunim.RegisterType[OpenSearch]("veil.opensearch")
-	gunim.RegisterType[CloseSearch]("veil.closesearch")
 	gunim.RegisterType[StartSearch]("veil.startsearch")
 	gunim.RegisterType[FavoriteSearch]("veil.favoritesearch")
 	gunim.RegisterType[GetHit]("veil.gethit")
 	gunim.RegisterType[OpenSites]("veil.opensites")
-	gunim.RegisterType[CloseSites]("veil.closesites")
 	gunim.RegisterType[SwitchSite]("veil.switchsite")
 	gunim.RegisterType[RemoveSite]("veil.removesite")
 	gunim.RegisterType[Prefer4K]("veil.prefer4k")
@@ -156,9 +155,7 @@ func init() {
 	gunim.RegisterType[ImportCancel]("veil.importcancel")
 }
 
-func registerSearch(w *gunim.Window) {
-	registerScreen(w, "search", depthPage, buildSearch, (*searchView).show)
-	registerScreen(w, "sites", depthSubpage, buildSites, (*sitesView).show)
+func registerImport(w *gunim.Window) {
 	gunim.RegisterView(w, "import", buildImport, nil)
 }
 
@@ -166,18 +163,10 @@ func registerSearch(w *gunim.Window) {
 // was one.
 func (a *app) handleSearch(in gunim.Intent) bool {
 	switch in := in.(type) {
-	case OpenSearch, CloseSites:
-		a.notice = ""
-		a.mount("search")
-		return true
-	case CloseSearch:
-		a.notice = ""
-		a.mount("main")
-		return true
+	case OpenSearch:
+		a.openSearch()
 	case OpenSites:
-		a.notice = ""
-		a.mount("sites")
-		return true
+		a.openTab(tabSites)
 	case ImportSites:
 		a.choose(driver.ChooseOptions{
 			Title:   "Choose a file of search sites",
@@ -185,11 +174,15 @@ func (a *app) handleSearch(in gunim.Intent) bool {
 		}, func(a *app, paths []string) { a.importSites(paths[0]) })
 		return true
 	case StartSearch:
-		a.startSearch(in.Words)
+		a.startSearch(in.Tab, in.Words)
 	case FavoriteSearch:
 		a.favorite(tidyWords(in.Words), in.On)
 	case GetHit:
-		if h, ok := a.find.hits[in.Hash]; ok {
+		f := a.finds[in.Tab]
+		if f == nil {
+			break
+		}
+		if h, ok := f.hits[in.Hash]; ok {
 			detail := plural(h.Seeders, "seeder", "seeders") + " · listed on " + strings.Join(h.Sites, ", ")
 			if h.Size > 0 {
 				detail = size(h.Size) + " · " + detail
@@ -210,7 +203,9 @@ func (a *app) handleSearch(in gunim.Intent) bool {
 	case Prefer4K:
 		a.s.Prefer4K = in.On
 		a.save()
-		a.rank()
+		for _, f := range a.finds {
+			f.rank(in.On)
+		}
 	case ImportAccept:
 		if a.importing.ID == in.ID && in.ID != 0 {
 			n := len(a.importing.Sites)
@@ -235,10 +230,31 @@ func (a *app) handleSearch(in gunim.Intent) bool {
 	return true
 }
 
+// openSearch opens a new search, or shows the one that is still empty.
+func (a *app) openSearch() {
+	for id, f := range a.finds {
+		if f.words == "" {
+			a.openTab(id)
+			return
+		}
+	}
+	a.openTab(a.newSearch())
+}
+
+// newSearch makes an empty search, and returns the tab it goes in.
+func (a *app) newSearch() string {
+	a.findSeq++
+	id := fmt.Sprintf("%s%d", searchPrefix, a.findSeq)
+	a.finds[id] = &finder{gen: a.findSeq}
+	return id
+}
+
 // sitesChanged saves the sites. The next search asks them anew, whatever
 // was found before.
 func (a *app) sitesChanged() {
-	a.find.done = time.Time{}
+	for _, f := range a.finds {
+		f.done = time.Time{}
+	}
 	a.save()
 }
 
@@ -272,19 +288,21 @@ func (a *app) favorite(words string, on bool) {
 	a.save()
 }
 
-// startSearch asks every site that is on for words.
-func (a *app) startSearch(words string) {
+// startSearch asks every site that is on for words, in a tab.
+func (a *app) startSearch(tab, words string) {
 	words = tidyWords(words)
-	if words == "" {
+	f := a.finds[tab]
+	if words == "" || f == nil {
 		return
 	}
 	a.notice = ""
-	if words == a.find.words && a.find.says == "" && (a.find.running > 0 || time.Since(a.find.done) < sameSearch) {
+	if words == f.words && f.says == "" && (f.running > 0 || time.Since(f.done) < sameSearch) {
 		return
 	}
-	a.stopSearch("")
-	a.find = finder{words: words, gen: a.find.gen + 1}
-	gen := a.find.gen
+	f.end("")
+	a.findSeq++
+	f = &finder{words: words, gen: a.findSeq}
+	a.finds[tab] = f
 	var sites []search.Source
 	for _, s := range a.s.Sites {
 		if !s.Off {
@@ -295,93 +313,100 @@ func (a *app) startSearch(words string) {
 	case len(a.s.Sites) == 0:
 		return // the page says how to import some
 	case len(sites) == 0:
-		a.find.says = "Every search site is switched off. Switch one on under Sites."
+		f.says = "Every search site is switched off. Switch one on under Sites."
 		return
 	case a.tun == nil || a.web == nil:
 		// a.tun is set once Mullvad has confirmed the address; until then
 		// nothing is asked.
-		a.find.says = "The VPN is off, and Veil searches only through it. Turn it on, then search again."
+		f.says = "The VPN is off, and Veil searches only through it. Turn it on, then search again."
 		if a.vpn == PhaseWorking {
-			a.find.says = "The VPN is still connecting. Search again in a moment."
+			f.says = "The VPN is still connecting. Search again in a moment."
 		}
 		return
 	}
 	ctx, stop := context.WithCancel(a.ctx)
-	a.find.stop, a.find.running = stop, len(sites)
-	a.find.lists = make([][]search.Hit, len(sites))
+	f.stop, f.running = stop, len(sites)
+	f.lists = make([][]search.Hit, len(sites))
 	web := a.web
 	for i, s := range sites {
-		a.find.sites = append(a.find.sites, SiteAnswer{Name: s.Name, Phase: PhaseWorking})
+		f.sites = append(f.sites, SiteAnswer{Name: s.Name, Phase: PhaseWorking})
 		go func() {
 			hits, err := search.Ask(ctx, web, s, words)
 			a.post(func(a *app) {
-				if a.find.gen != gen || a.find.sites[i].Phase != PhaseWorking {
+				if a.finds[tab] != f || f.sites[i].Phase != PhaseWorking {
 					return
 				}
-				an := &a.find.sites[i]
+				an := &f.sites[i]
 				an.Phase, an.Count = PhaseDone, len(hits)
 				if err != nil {
 					an.Phase, an.Problem = PhaseFailed, err.Error()
 				}
-				a.find.lists[i] = hits
-				a.find.running--
-				if a.find.running == 0 {
+				f.lists[i] = hits
+				f.running--
+				if f.running == 0 {
 					stop()
 					// With a site missing, the same words ask again.
-					if !slices.ContainsFunc(a.find.sites, func(s SiteAnswer) bool { return s.Phase == PhaseFailed }) {
-						a.find.done = time.Now()
+					if !slices.ContainsFunc(f.sites, func(s SiteAnswer) bool { return s.Phase == PhaseFailed }) {
+						f.done = time.Now()
 					}
 				}
-				a.rank()
-				if a.view == "search" {
-					a.publish()
+				f.rank(a.s.Prefer4K)
+				if a.view == "main" {
+					a.send()
 				}
 			})
 		}()
 	}
 }
 
-// stopSearch ends the search under way. Sites that hadn't answered show
+// end ends the search, if it is under way. Sites that hadn't answered show
 // why.
-func (a *app) stopSearch(why string) {
-	if a.find.stop != nil {
-		a.find.stop()
+func (f *finder) end(why string) {
+	f.state = nil
+	if f.stop != nil {
+		f.stop()
 	}
-	if a.find.running == 0 {
+	if f.running == 0 {
 		return
 	}
-	a.find.running = 0
-	a.find.sites = slices.Clone(a.find.sites)
-	for i := range a.find.sites {
-		if a.find.sites[i].Phase == PhaseWorking {
-			a.find.sites[i].Phase, a.find.sites[i].Problem = PhaseFailed, why
+	f.running = 0
+	f.sites = slices.Clone(f.sites)
+	for i := range f.sites {
+		if f.sites[i].Phase == PhaseWorking {
+			f.sites[i].Phase, f.sites[i].Problem = PhaseFailed, why
 		}
 	}
 }
 
-// forgetSearch leaves nothing of what was searched for.
-func (a *app) forgetSearch() {
-	a.stopSearch("")
-	a.find = finder{gen: a.find.gen + 1}
+// forgetSearches leaves nothing of what was searched for.
+func (a *app) forgetSearches() {
+	for id := range a.finds {
+		a.closeTab(id)
+	}
+	// One no tab shows has none to close.
+	clear(a.finds)
 }
 
 // rank makes titles of what the sites have answered so far.
-func (a *app) rank() {
-	found := search.Merge(a.find.lists...)
-	r := ranking.Search{Query: a.find.words, Hits: make([]ranking.Hit, len(found))}
-	a.find.hits = make(map[string]search.Hit, len(found))
+func (f *finder) rank(prefer4K bool) {
+	f.state = nil
+	found := search.Merge(f.lists...)
+	r := ranking.Search{Query: f.words, Hits: make([]ranking.Hit, len(found))}
+	f.hits = make(map[string]search.Hit, len(found))
 	for i, h := range found {
-		a.find.hits[h.Hash] = h
+		f.hits[h.Hash] = h
 		r.Hits[i] = ranking.Hit{Hash: h.Hash, Name: h.Name, Size: h.Size, Seeds: h.Seeders}
 	}
-	ranking.Rank(&r, ranking.Options{Prefer4K: a.s.Prefer4K})
-	a.find.ranked = r
+	ranking.Rank(&r, ranking.Options{Prefer4K: prefer4K})
+	f.ranked = r
 }
 
 // setWeb gives the search its way out, the VPN's, or takes it away with nil.
 func (a *app) setWeb(c *http.Client) {
 	if a.web != nil {
-		a.stopSearch("the VPN went off")
+		for _, f := range a.finds {
+			f.end("the VPN went off")
+		}
 		a.web.CloseIdleConnections()
 	}
 	a.web = nil
@@ -390,14 +415,15 @@ func (a *app) setWeb(c *http.Client) {
 	}
 }
 
-func (a *app) searchState() SearchState {
-	s := SearchState{Words: a.find.words, Running: a.find.running > 0, Says: a.find.says, Notice: a.notice,
-		Answers: slices.Clone(a.find.sites), HasSites: len(a.s.Sites) > 0, Favorites: slices.Clone(a.s.Favorites), Seq: a.find.gen}
-	read := make(map[string]ranking.Hit, len(a.find.ranked.Hits))
-	for _, h := range a.find.ranked.Hits {
+func (a *app) searchState(tab string) SearchState {
+	f := a.finds[tab]
+	s := SearchState{Tab: tab, Words: f.words, Running: f.running > 0, Says: f.says,
+		Answers: slices.Clone(f.sites), HasSites: len(a.s.Sites) > 0, Favorites: slices.Clone(a.s.Favorites), Seq: f.gen}
+	read := make(map[string]ranking.Hit, len(f.ranked.Hits))
+	for _, h := range f.ranked.Hits {
 		read[h.Hash] = h
 	}
-	for _, w := range a.find.ranked.Works {
+	for _, w := range f.ranked.Works {
 		t := SearchTitle{Key: w.Key, Label: w.Label, Why: w.WhyNot, Fold: w.Fold}
 		first := map[string]bool{}
 		line := func(hash, tag string, good bool, note string) {
@@ -405,7 +431,7 @@ func (a *app) searchState() SearchState {
 				return
 			}
 			first[hash] = true
-			c := a.searchCopy(read[hash], note)
+			c := f.copyOf(read[hash], note, a.knows)
 			c.Tag, c.Good = tag, good
 			t.Lines = append(t.Lines, c)
 		}
@@ -422,7 +448,7 @@ func (a *app) searchState() SearchState {
 		}
 		for _, h := range w.Hashes {
 			if !first[h] {
-				t.Rest = append(t.Rest, a.searchCopy(read[h], ""))
+				t.Rest = append(t.Rest, f.copyOf(read[h], "", a.knows))
 			}
 		}
 		s.Titles = append(s.Titles, t)
@@ -430,10 +456,10 @@ func (a *app) searchState() SearchState {
 	return s
 }
 
-// searchCopy puts one torrent in words. note says how its picture
+// copyOf puts one torrent in words. note says how its picture
 // compares, where the ranking's own words for that would repeat it.
-func (a *app) searchCopy(r ranking.Hit, note string) SearchCopy {
-	h := a.find.hits[r.Hash]
+func (f *finder) copyOf(r ranking.Hit, note string, knows func(string) bool) SearchCopy {
+	h := f.hits[r.Hash]
 	var head, detail []string
 	quality := r.Quality
 	if r.HDR {
@@ -462,7 +488,7 @@ func (a *app) searchCopy(r ranking.Hit, note string) SearchCopy {
 		detail = append(detail, r.Note)
 	}
 	return SearchCopy{Hash: h.Hash, Name: h.Name, Head: strings.Join(head, " · "), Detail: strings.Join(detail, " · "),
-		Sites: strings.Join(h.Sites, ", "), InVeil: a.knows(h.Hash)}
+		Sites: strings.Join(h.Sites, ", "), InVeil: knows(h.Hash)}
 }
 
 // Files of search sites.
@@ -518,8 +544,7 @@ func (a *app) offerSites(sites []search.Source) {
 	}
 	a.importing = s
 	a.notice = ""
-	_ = a.c.Mount(gunim.Root, importID(s.ID), "import", s)
-	_ = a.c.Focus(importID(s.ID))
+	a.openDialog(importID(s.ID), "import", s)
 }
 
 func importID(id int) gunim.ID { return gunim.ID(fmt.Sprintf("import-%d", id)) }

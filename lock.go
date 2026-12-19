@@ -94,8 +94,9 @@ func init() {
 
 func registerLock(w *gunim.Window) {
 	registerScreen(w, "lock", depthLock, buildLock, (*lockView).show)
-	gunim.RegisterView(w, "ask", buildAsk, nil)
 }
+
+func registerAsk(w *gunim.Window) { gunim.RegisterView(w, "ask", buildAsk, nil) }
 
 // handleLocked handles the few intents there are while Veil is locked.
 // Any other comes from a view that was still leaving.
@@ -123,22 +124,10 @@ func (a *app) lockNow() {
 	if a.lock == nil || a.locked || a.view == "setup" {
 		return
 	}
-	if a.hasWindow() {
-		_ = a.c.Unmount("remove")
-		if a.offerShown != 0 {
-			_ = a.c.Unmount(offerID(a.offerShown))
-		}
-		if a.asked.ID != 0 {
-			_ = a.c.Unmount(askID(a.asked.ID))
-		}
-		if a.importing.ID != 0 {
-			_ = a.c.Unmount(importID(a.importing.ID))
-		}
-	}
-	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
-	a.forgetSearch()
+	a.dropDialogs()
+	a.forgetSearches()
 	a.locked, a.unlocking, a.lockSays, a.lockTries = true, false, "", 0
-	a.detail, a.notice, a.serverFilter = "", "", ""
+	a.notice, a.serverFilter = "", ""
 	a.mount("lock")
 	a.updateTray()
 }
@@ -182,7 +171,8 @@ func (a *app) unlock(pin string) {
 					a.mount("setup")
 					return
 				}
-				a.mount(startView())
+				a.devTab()
+				a.mount("main")
 				a.startUp()
 			} else {
 				a.mount("main")
@@ -200,7 +190,11 @@ func (a *app) unlock(pin string) {
 func (a *app) reset() {
 	a.disconnect()
 	a.wiped = true
-	a.forgetSearch()
+	a.forgetSearches()
+	a.gatherTabs()
+	a.tabs, a.lastTab = newTabs(), tabDownloads
+	clear(a.opener)
+	a.tabsMoved()
 	err := engine.ForgetAll(a.stateDir)
 	s, derr := settings.Delete()
 	err = errors.Join(err, derr, os.RemoveAll(filepath.Join(a.stateDir, "incoming")))
@@ -244,8 +238,7 @@ func (a *app) ask(s AskState) {
 		return
 	}
 	a.asked = s
-	_ = a.c.Mount(gunim.Root, askID(s.ID), "ask", s)
-	_ = a.c.Focus(askID(s.ID))
+	a.openDialog(askID(s.ID), "ask", s)
 }
 
 // answered does what the open dialog was about, off serve's goroutine,
@@ -256,7 +249,7 @@ func (a *app) answered(in SecretAnswer) {
 		return
 	}
 	a.asked = AskState{}
-	lock, s, c := a.lock, a.s.Clone(), a.c
+	lock, s, c := a.lock, a.s.Clone(), a.in()
 	// again asks once more, saying what was wrong.
 	again := func(why string) {
 		a.post(func(a *app) {
@@ -327,7 +320,7 @@ func (a *app) answered(in SecretAnswer) {
 			}
 			err = settings.WriteFile(path, b)
 			a.post(func(a *app) {
-				a.notice = "Saved to " + path + ". Your friends import it under Search → Sites, or drop it on Veil's window."
+				a.notice = "Saved to " + path + ". Your friends import it under Settings → Search sites, or drop it on Veil's window."
 				if err != nil {
 					a.notice = "Couldn't write the file: " + err.Error()
 				}

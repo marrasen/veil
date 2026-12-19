@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/marrasen/veil/art"
 	"os"
 	"sync/atomic"
 	"time"
@@ -43,7 +44,7 @@ func installApp() install.App {
 		Publisher:   "Marcus Johansson",
 		Description: "Private downloads through Mullvad VPN",
 		URL:         "https://github.com/marrasen/veil",
-		Icon:        shield(256, shieldColor(PhaseDone)),
+		Icon:        art.Mark(256, art.Green, 1),
 		Autostart: &install.Autostart{
 			Args:  []string{"-tray"},
 			Label: "Start Veil in the tray when I sign in",

@@ -32,7 +32,16 @@ on top; see *Lock* below.
 
 ## Everyday use
 
-- **Location**: the pin button under the switch opens a list of countries and
+- **Tabs**: the downloads, each search, each download's details and the settings pages
+  open in tabs, with the menu, the VPN switch and the status bar always in view. The **+**,
+  or Ctrl+T, opens a new search, and Ctrl+W closes a tab. Drag a tab to the edge of
+  the window to see two side by side, onto another row of tabs to move it there, or out of the window to
+  give it a window of its own. Double-click a tab to fill the window with it, and again to go back.
+  Closing the main window closes the others too. The tabs aren't saved when Veil quits.
+- **The figure in the corner**, and in the tray, shows how the VPN stands: green with the veil
+  down when you're protected, amber and half lifted while connecting, red with the
+  face showing when the VPN is off.
+- **Location**: the pin button beside **Search** opens a list of countries and
   cities, with search. Veil picks a server there, a fresh one each time it
   connects, and reconnects straight away when you change it.
 - **Adding a download**: opening a `.torrent` file, pasting a magnet link, or
@@ -43,12 +52,12 @@ on top; see *Lock* below.
   Added while the VPN is off, a download waits and starts once it connects.
 - **Search**: the **Search** button asks search sites for torrents, all at once and
   through the VPN only. Veil comes with no sites. Import a file of them under
-  *Search → Sites*, or drop the file on the list of downloads. Veil shows the addresses before it adds
+  *Settings → Search sites…*, or drop the file on the list of downloads. Veil shows the addresses before it adds
   them. Results are grouped by film, season or episode. **Best** is the copy most
   people would want: 1080p with enough seeders and a good picture, or 4K with *Recommend 4K
   copies first* on. **Download** opens the same dialog as any other download.
-  The star keeps a search under *Favorites*. Veil keeps no other record of what you search for.
-- **Sharing search sites**: *Search → Sites → Share with a friend…* writes your
+  The star keeps a search under the bookmark button beside it. Locking Veil closes the searches. Veil keeps no other record of what you search for.
+- **Sharing search sites**: *Settings → Search sites… → Share with a friend…* writes your
   sites, and nothing else, to a `.veilsearch` file for a friend's Veil. You can give
   the file a password.
 - **Download folders**: the folder button next to **Add** picks the folder the
@@ -57,7 +66,7 @@ on top; see *Lock* below.
 - **Staging folder**: with *Settings → Staging folder…* set, downloads land there
   while they download and move to their folder once complete. Across drives,
   Veil copies the files and then deletes them from the staging folder.
-- **Details**: click a download for its speed over the last three minutes and
+- **Details**: click a download to open a tab with its speed over the last three minutes and
   its files, each with how much of it is done.
 - **Pause and resume**: the pause button on a download, or on its details page.
   A paused download neither downloads nor shares, and stays paused when Veil
@@ -86,8 +95,8 @@ on top; see *Lock* below.
 - **Status bar**: along the bottom, the SOCKS5 proxy's address, open
   connections and speed, and the torrent network's DHT nodes, peers and speed.
   Hover over the figures for totals.
-- **Tray**: closing the window keeps Veil running in the tray. The shield is
-  green when protected, amber when connecting and red when off. Click it to open the window; its menu turns the VPN on or off or quits Veil.
+- **Tray**: closing the window keeps Veil running in the tray. Its icon
+  shows how the VPN stands. Click it to open the window; its menu turns the VPN on or off or quits Veil.
   Veil tells you when a download finishes. Starting Veil again just
   brings up the running one.
 - **Programs in a download**: fake films are a common way to spread malware. When

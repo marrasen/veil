@@ -21,9 +21,9 @@ func TestScreensTakeTurns(t *testing.T) {
 	reg := func(name string, depth int) {
 		registerScreen(w, name, depth, func(string) *widget.Label { return widget.NewLabel(name) }, func(*widget.Label, string, *gunim.UI) {})
 	}
-	reg("main", depthMain)
-	reg("page", depthPage)
-	reg("sub", depthSubpage)
+	reg("main", depthSetup)
+	reg("page", depthMain)
+	reg("sub", depthMain)
 	reg("lock", depthLock)
 	var st *stage
 	gunim.RegisterView(w, "probe", func(string) *probe {
@@ -105,7 +105,7 @@ func TestNameFlies(t *testing.T) {
 	w.PaintWhenLooked(false)
 	const name = "Veil of Harbor 2024 1080p"
 	var title *flyingTitle
-	registerScreen(w, "main", depthMain, func(string) *widget.Flex {
+	registerScreen(w, "main", depthSetup, func(string) *widget.Flex {
 		title = newFlyingTitle("aa", widget.NewLabel(name))
 		r := widget.Row(title, widget.NewButton("Pause")).Grow(title, 1)
 		r.Cross = widget.CrossCenter
@@ -114,7 +114,7 @@ func TestNameFlies(t *testing.T) {
 		c.Cross = widget.CrossStretch
 		return c
 	}, func(*widget.Flex, string, *gunim.UI) {})
-	registerScreen(w, "details", depthPage, func(string) *widget.Flex {
+	registerScreen(w, "details", depthMain, func(string) *widget.Flex {
 		l := widget.NewLabel(name)
 		l.Size = widget.HeadingSize
 		title = newFlyingTitle("aa", l)

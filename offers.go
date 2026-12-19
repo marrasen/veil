@@ -159,14 +159,13 @@ func (a *app) showOffer() {
 	}
 	o := a.offers[0]
 	a.offerShown = o.id
-	_ = a.c.Mount(gunim.Root, offerID(o.id), "add", a.addState(o))
-	_ = a.c.Focus(offerID(o.id))
+	a.openDialog(offerID(o.id), "add", a.addState(o))
 }
 
 // updateOffer shows the open dialog again, as when the VPN connects.
 func (a *app) updateOffer() {
 	if a.offerShown != 0 && a.hasWindow() && len(a.offers) > 0 && a.offers[0].id == a.offerShown {
-		_ = a.c.Update(offerID(a.offerShown), a.addState(a.offers[0]))
+		_ = a.dialogs[offerID(a.offerShown)].Update(offerID(a.offerShown), a.addState(a.offers[0]))
 	}
 }
 

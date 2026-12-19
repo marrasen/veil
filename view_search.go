@@ -33,44 +33,38 @@ type searchView struct {
 	others    *titleGroup
 	seq       int
 	shown     bool
+	// tab is the tab it is in, and cur what it shows.
+	tab string
+	cur *SearchState
 }
 
-func buildSearch(SearchState) *searchView {
-	v := &searchView{seq: -1}
-	back := widget.NewButton("Downloads")
-	back.Icon, back.Ghost, back.Small = icon.ArrowLeft, true, true
-	back.OnClick = widget.Sends(CloseSearch{})
-	sites := widget.NewButton("Sites")
-	sites.Icon, sites.Ghost, sites.Small = icon.Globe, true, true
-	sites.Tooltip = "Search sites: import, share, switch on and off"
-	sites.OnClick = widget.Sends(OpenSites{})
-	spacer := widget.NewSpacer()
-	head := widget.Row(back, spacer, sites).Grow(spacer, 1)
-	head.Cross = widget.CrossCenter
-
+func newSearchView(tab string) *searchView {
+	v := &searchView{seq: -1, tab: tab}
 	v.words = widget.NewTextField()
 	v.words.Placeholder = "Search for a film, a show or anything else"
 	v.words.Icon, v.words.Clearable = icon.Search, true
-	v.words.OnCommit = func(text string, _ *gunim.UI) gunim.Intent { return StartSearch{Words: text} }
+	v.words.OnCommit = func(text string, _ *gunim.UI) gunim.Intent { return StartSearch{Tab: v.tab, Words: text} }
 	v.words.OnChange = func(string, *gunim.UI) gunim.Intent { v.lightStar(); return nil }
 	v.star = widget.NewIconButton(icon.Star, "")
 	v.star.OnClick = func(*gunim.UI) gunim.Intent {
 		return FavoriteSearch{Words: v.words.Text(), On: !v.star.Active}
 	}
-	v.favorites = widget.NewMenuButton("Favorites", nil)
-	v.favorites.Icon = icon.Star
+	v.favorites = widget.NewMenuButton("", nil)
+	v.favorites.Icon, v.favorites.Tooltip = icon.Bookmark, "Favorites"
 	v.favorites.OnPick = func(i int, u *gunim.UI) gunim.Intent {
 		if i >= len(v.kept) {
 			return nil
 		}
 		v.words.SetText(v.kept[i], u)
 		v.lightStar()
-		return StartSearch{Words: v.kept[i]}
+		return StartSearch{Tab: v.tab, Words: v.kept[i]}
 	}
 	goBtn := widget.NewButton("Search")
 	goBtn.Kind = widget.ButtonPrimary
-	goBtn.OnClick = func(*gunim.UI) gunim.Intent { return StartSearch{Words: v.words.Text()} }
-	row := widget.Row(v.words, v.star, v.favorites, goBtn).Grow(v.words, 1)
+	goBtn.OnClick = func(*gunim.UI) gunim.Intent { return StartSearch{Tab: v.tab, Words: v.words.Text()} }
+	sites := widget.NewIconButton(icon.Globe, "Search sites: import, share, switch on and off")
+	sites.OnClick = widget.Sends(OpenSites{})
+	row := widget.Row(v.words, v.star, v.favorites, goBtn, sites).Grow(v.words, 1)
 	row.Cross = widget.CrossCenter
 
 	v.answers = widget.NewLabel("")
@@ -91,13 +85,13 @@ func buildSearch(SearchState) *searchView {
 	v.get = widget.NewFold(widget.Row(left, get, right).Grow(left, 1).Grow(right, 1), false)
 
 	v.main = newTitleList()
-	v.episodes = newTitleGroup("Single episodes")
-	v.others = newTitleGroup("Other results")
+	v.episodes = newTitleGroup(tab, "Single episodes")
+	v.others = newTitleGroup(tab, "Other results")
 	col := widget.Column(v.emptyFold, v.get, v.main, v.episodes, v.others)
 	col.Cross, col.PartGaps = widget.CrossStretch, true
 	scroll := widget.NewScroll(col)
 
-	body := widget.Column(head, row, v.busy, v.answers, v.says, scroll).Grow(scroll, 1)
+	body := widget.Column(row, v.busy, v.answers, v.says, scroll).Grow(scroll, 1)
 	body.Cross, body.PartGaps = widget.CrossStretch, true
 	pad := widget.NewPad(body)
 	v.Flex = widget.Column(pad).Grow(pad, 1)
@@ -148,9 +142,6 @@ func (v *searchView) show(s SearchState, u *gunim.UI) {
 	}
 	v.answers.Text = strings.Join(parts, " · ")
 	v.says.Text = s.Says
-	if s.Says == "" {
-		v.says.Text = s.Notice
-	}
 
 	v.busy.SetOpen(s.Running, u)
 	empty := ""
@@ -183,7 +174,7 @@ func (v *searchView) show(s SearchState, u *gunim.UI) {
 			main = append(main, t)
 		}
 	}
-	syncTitles(v.main, main, u)
+	syncTitles(v.main, v.tab, main, u)
 	v.episodes.show(episodes, u)
 	v.others.show(others, u)
 	u.Invalidate()
@@ -195,14 +186,15 @@ func newTitleList() *widget.List {
 	return l
 }
 
-func syncTitles(l *widget.List, titles []SearchTitle, u *gunim.UI) {
-	widget.Sync(l, u, titles, func(t SearchTitle) widget.Key { return widget.Key(t.Key) }, newTitleCard, (*titleCard).set)
+func syncTitles(l *widget.List, tab string, titles []SearchTitle, u *gunim.UI) {
+	widget.Sync(l, u, titles, func(t SearchTitle) widget.Key { return widget.Key(t.Key) }, func(t SearchTitle) *titleCard { return newTitleCard(tab, t) }, (*titleCard).set)
 }
 
 // titleGroup is titles tucked away behind a line that says how many. They
 // are built once they are asked for.
 type titleGroup struct {
 	*widget.Flex
+	tab    string
 	name   string
 	head   *widget.Fold
 	link   *widget.Link
@@ -211,8 +203,8 @@ type titleGroup struct {
 	titles []SearchTitle
 }
 
-func newTitleGroup(name string) *titleGroup {
-	g := &titleGroup{name: name, link: widget.NewLink(""), list: newTitleList()}
+func newTitleGroup(tab, name string) *titleGroup {
+	g := &titleGroup{tab: tab, name: name, link: widget.NewLink(""), list: newTitleList()}
 	g.fold = widget.NewFold(g.list, false)
 	g.link.OnClick = func(u *gunim.UI) gunim.Intent {
 		g.fold.SetOpen(!g.fold.Open(), u)
@@ -232,9 +224,9 @@ func (g *titleGroup) show(titles []SearchTitle, u *gunim.UI) {
 	g.link.Icon, g.link.Text = icon.ChevronRight, g.name+": "+plural(len(titles), "title", "titles")
 	if g.fold.Open() {
 		g.link.Icon = icon.ChevronDown
-		syncTitles(g.list, titles, u)
+		syncTitles(g.list, g.tab, titles, u)
 	} else {
-		syncTitles(g.list, nil, u)
+		syncTitles(g.list, g.tab, nil, u)
 	}
 	u.Invalidate()
 }
@@ -242,6 +234,7 @@ func (g *titleGroup) show(titles []SearchTitle, u *gunim.UI) {
 // titleCard is one title with the copies to choose from.
 type titleCard struct {
 	*widget.Card
+	tab   string
 	label *widget.Label
 	why   *widget.Label
 	whyIn *widget.Fold
@@ -253,8 +246,8 @@ type titleCard struct {
 	copys []SearchCopy
 }
 
-func newTitleCard(t SearchTitle) *titleCard {
-	c := &titleCard{label: widget.NewLabel(""), why: widget.NewLabel(""), lines: newTitleList(), rest: newTitleList(), more: widget.NewLink("")}
+func newTitleCard(tab string, t SearchTitle) *titleCard {
+	c := &titleCard{tab: tab, label: widget.NewLabel(""), why: widget.NewLabel(""), lines: newTitleList(), rest: newTitleList(), more: widget.NewLink("")}
 	c.label.MaxLines, c.label.Size = 2, widget.HeadingSize
 	c.why.Size, c.why.Color, c.why.Fades = smallText, faintInk, true
 	c.whyIn = widget.NewFold(c.why, false)
@@ -280,7 +273,7 @@ func (c *titleCard) set(t SearchTitle, u *gunim.UI) {
 		c.why.Text = strings.ToUpper(t.Why[:1]) + t.Why[1:] + "."
 	}
 	c.whyIn.SetOpen(t.Why != "", u)
-	syncCopies(c.lines, t.Lines, u)
+	syncCopies(c.lines, c.tab, t.Lines, u)
 	c.copys = t.Rest
 	c.showRest(u)
 }
@@ -289,15 +282,15 @@ func (c *titleCard) showRest(u *gunim.UI) {
 	c.moreF.SetOpen(len(c.copys) > 0, u)
 	if c.fold.Open() {
 		c.more.Text = "Show fewer"
-		syncCopies(c.rest, c.copys, u)
+		syncCopies(c.rest, c.tab, c.copys, u)
 		return
 	}
 	c.more.Text = plural(len(c.copys), "more copy", "more copies")
-	syncCopies(c.rest, nil, u)
+	syncCopies(c.rest, c.tab, nil, u)
 }
 
-func syncCopies(l *widget.List, copies []SearchCopy, u *gunim.UI) {
-	widget.Sync(l, u, copies, func(c SearchCopy) widget.Key { return widget.Key(c.Hash) }, newCopyLine, (*copyLine).set)
+func syncCopies(l *widget.List, tab string, copies []SearchCopy, u *gunim.UI) {
+	widget.Sync(l, u, copies, func(c SearchCopy) widget.Key { return widget.Key(c.Hash) }, func(c SearchCopy) *copyLine { return newCopyLine(tab, c) }, (*copyLine).set)
 }
 
 // copyLine is one torrent: what it is, and a button to download it.
@@ -311,7 +304,7 @@ type copyLine struct {
 	get    *widget.Button
 }
 
-func newCopyLine(c SearchCopy) *copyLine {
+func newCopyLine(tab string, c SearchCopy) *copyLine {
 	l := &copyLine{tag: widget.NewBadge("x"), head: widget.NewLabel(""), name: widget.NewLabel(""), detail: widget.NewLabel("")}
 	l.head.Features, l.head.MaxLines = "tnum", 1
 	l.detail.Size, l.detail.Color, l.detail.MaxLines = smallText, faintInk, 2
@@ -323,7 +316,7 @@ func newCopyLine(c SearchCopy) *copyLine {
 	words.Cross = widget.CrossStretch
 	l.get = widget.NewButton("Download")
 	l.get.Icon, l.get.Small = icon.Download, true
-	l.get.OnClick = func(*gunim.UI) gunim.Intent { return GetHit{Hash: l.hash} }
+	l.get.OnClick = func(*gunim.UI) gunim.Intent { return GetHit{Tab: tab, Hash: l.hash} }
 	row := widget.Row(words, l.get).Grow(words, 1)
 	row.Cross = widget.CrossCenter
 	l.Pad = widget.NewPad(row)
@@ -357,25 +350,18 @@ func (l *copyLine) set(c SearchCopy, u *gunim.UI) {
 // sitesView lists the search sites.
 type sitesView struct {
 	*widget.Flex
-	list   *widget.List
-	empty  *widget.Fold
-	share  *widget.Button
-	uhd    *widget.Checkbox
-	notice *widget.Label
+	list  *widget.List
+	empty *widget.Fold
+	share *widget.Button
+	uhd   *widget.Checkbox
 }
 
-func buildSites(SitesState) *sitesView {
+func newSites() *sitesView {
 	v := &sitesView{}
-	back := widget.NewIconButton(icon.ArrowLeft, "Back")
-	back.OnClick = widget.Sends(CloseSites{})
 	title := widget.NewLabel("Search sites")
 	title.Size = titleText
-	head := widget.Row(back, title)
-	head.Cross = widget.CrossCenter
 	about := widget.NewLabel("Veil sends the words you search for to each site that is on, through the VPN only. The sites are saved encrypted with your other settings.")
 	about.Color, about.LineHeight = faintInk, 20
-	v.notice = widget.NewLabel("")
-	v.notice.Size, v.notice.Fades = smallText, true
 
 	none := widget.NewLabel("There are none yet. Import a file of them, such as one a friend shared from their Veil.")
 	none.Color = faintInk
@@ -392,7 +378,7 @@ func buildSites(SitesState) *sitesView {
 	v.uhd.Detail = "Without it, Veil recommends 1080p first: far smaller files that more people share."
 	v.uhd.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return Prefer4K{On: on} }
 
-	col := widget.Column(head, about, buttons, v.notice, scroll, widget.NewDivider(), v.uhd).Grow(scroll, 1)
+	col := widget.Column(title, about, buttons, scroll, widget.NewDivider(), v.uhd).Grow(scroll, 1)
 	col.Cross = widget.CrossStretch
 	v.Flex = widget.Column(widget.NewPad(widget.NewSized(col, 620, 0)))
 	v.Flex.Cross = widget.CrossCenter
@@ -401,7 +387,6 @@ func buildSites(SitesState) *sitesView {
 }
 
 func (v *sitesView) show(s SitesState, u *gunim.UI) {
-	v.notice.Text = s.Notice
 	v.empty.SetOpen(len(s.Sites) == 0, u)
 	v.share.Disabled, v.share.Why = len(s.Sites) == 0, "Import a site first"
 	v.uhd.SetChecked(s.Prefer4K, u)

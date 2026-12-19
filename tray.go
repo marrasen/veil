@@ -7,7 +7,6 @@ import (
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
-	"github.com/marrasen/gunim/widget"
 
 	"github.com/marrasen/veil/art"
 )
@@ -15,25 +14,14 @@ import (
 // The window, and the tray icon that stays when it is closed.
 
 func (a *app) openWindow() error {
-	w, err := a.ga.NewWindow(gunim.WindowOptions{
-		Title: "Veil",
-		Size:  geom.Sz(840, 760),
-		Root:  widget.NewSurface(),
-		Icons: shieldIcons(shieldColor(PhaseDone)),
-	})
+	w, err := a.newWindow(0, gunim.WindowOptions{Size: geom.Sz(960, 760)})
 	if err != nil {
 		return err
 	}
-	w.RegisterTheme(widget.Dark())
 	registerSetup(w)
-	registerMain(w)
-	registerBrowser(w)
-	registerServers(w)
-	registerAdd(w)
-	registerDetails(w)
 	registerLock(w)
-	registerSearch(w)
-	a.c = w.Client()
+	a.w, a.c = w, w.Client()
+	a.at = a.c
 	if err := a.c.Mount(gunim.Root, gunim.ID(a.view), a.view, a.state(a.view)); err != nil {
 		return err
 	}
@@ -112,7 +100,7 @@ func (a *app) updateTray() {
 	}
 	items = append(items, gunim.TrayItem{Title: "Quit Veil", ID: trayQuit})
 	_ = a.ga.SetTray(gunim.Tray{
-		Icon:    shieldIcons(shieldColor(a.vpn)),
+		Icon:    markIcons(a.vpn),
 		Tooltip: tip,
 		Items:   items,
 		OnClick: func() { a.post(func(a *app) { a.show() }) },
@@ -144,7 +132,7 @@ func (a *app) updateTray() {
 			})
 		},
 		OnNotifyClick: func() { a.post(func(a *app) { a.show() }) },
-		NotifyIcon:    shieldIcons(shieldColor(PhaseDone)),
+		NotifyIcon:    markIcons(PhaseDone),
 		AppID:         "Veil.Veil",
 		AppName:       "Veil",
 	})
@@ -152,23 +140,24 @@ func (a *app) updateTray() {
 
 func (a *app) closeTray() { _ = a.ga.SetTray(gunim.Tray{}) }
 
-func shieldColor(p Phase) color.NRGBA {
+// markOf is the colour of Veil's mark as the VPN stands, and how far its
+// veil is down.
+func markOf(p Phase) (color.NRGBA, float32) {
 	switch p {
 	case PhaseDone:
-		return color.NRGBA{R: 0x2f, G: 0xb3, B: 0x6b, A: 0xff}
+		return art.Green, 1
 	case PhaseWorking:
-		return color.NRGBA{R: 0xe0, G: 0xa1, B: 0x2b, A: 0xff}
+		return art.Amber, 0.5
 	}
-	return color.NRGBA{R: 0xe5, G: 0x48, B: 0x4d, A: 0xff}
+	return art.Red, 0
 }
 
-// shieldIcons draws Veil's shield in c, at the sizes Windows picks from.
-func shieldIcons(c color.NRGBA) []image.Image {
+// markIcons draws Veil's mark at the sizes Windows picks from.
+func markIcons(p Phase) []image.Image {
+	c, cover := markOf(p)
 	var out []image.Image
 	for _, size := range []int{16, 20, 24, 32, 48, 64} {
-		out = append(out, shield(size, c))
+		out = append(out, art.Mark(size, c, cover))
 	}
 	return out
 }
-
-func shield(size int, c color.NRGBA) image.Image { return art.Shield(size, c) }

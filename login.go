@@ -218,7 +218,8 @@ func (a *app) pickLocation(l string) {
 	changed := l != a.s.Location
 	a.s.Location, a.s.Relay = l, ""
 	a.save()
-	a.mount("main")
+	a.closeTab(tabServers)
+	a.publish()
 	if changed && (a.vpn == PhaseDone || a.vpn == PhaseWorking || a.vpn == PhaseFailed) {
 		a.connect()
 	}

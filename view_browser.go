@@ -28,29 +28,15 @@ type browserView struct {
 	settingsF    *widget.Fold
 }
 
-func registerBrowser(w *gunim.Window) {
+func init() {
 	gunim.RegisterType[BrowserState]("veil.browser")
 	gunim.RegisterType[OpenBrowserSetup]("veil.openbrowser")
-	gunim.RegisterType[CloseBrowserSetup]("veil.closebrowser")
-	registerScreen(w, "browser", depthPage, buildBrowser, (*browserView).show)
 }
 
-type (
-	OpenBrowserSetup  struct{}
-	CloseBrowserSetup struct{}
-)
+type OpenBrowserSetup struct{}
 
-func buildBrowser(BrowserState) *browserView {
+func newBrowser() *browserView {
 	v := &browserView{}
-	shield := widget.NewIcon(icon.ShieldCheck, "")
-	name := widget.NewLabel("Veil")
-	name.Size = widget.HeadingSize
-	where := widget.NewLabel("Browser")
-	where.Size, where.Color = smallText, faintInk
-	spacer := widget.NewSpacer()
-	head := widget.Row(shield, name, spacer, where).Grow(spacer, 1)
-	head.Cross = widget.CrossCenter
-
 	title := widget.NewLabel("Browse through Veil")
 	title.Size = titleText
 	intro := widget.NewLabel("Send Mullvad Browser's traffic through Veil's VPN connection, so websites never see your own address.")
@@ -98,15 +84,9 @@ func buildBrowser(BrowserState) *browserView {
 
 	body := widget.Column(title, intro, get, stepsHead, widget.NewCard(steps), checksHead, widget.NewCard(checks), linksHead, widget.NewCard(linksCol))
 	body.Cross = widget.CrossStretch
-	scroll := widget.NewScroll(widget.NewPad(body))
+	scroll := widget.NewScroll(body)
 
-	back := primary("Done", icon.Check, CloseBrowserSetup{})
-	spacer2 := widget.NewSpacer()
-	buttons := widget.Row(spacer2, back).Grow(spacer2, 1)
-
-	col := widget.Column(head, widget.NewDivider(), scroll, buttons).Grow(scroll, 1)
-	col.Cross = widget.CrossStretch
-	v.Flex = widget.Column(widget.NewPad(widget.NewSized(col, 640, 0)))
+	v.Flex = widget.Column(widget.NewPad(widget.NewSized(scroll, 640, 0)))
 	v.Flex.Cross = widget.CrossCenter
 	v.Flex.Grow(v.Flex.Children()[0], 1)
 	return v

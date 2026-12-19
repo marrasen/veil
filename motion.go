@@ -21,14 +21,13 @@ import (
 // screenSlide is how far a view slides as it comes and goes.
 var screenSlide = theme.Length("veil.screen.slide", 48)
 
-// How deep in Veil each view is. A deeper one comes in from the right,
-// and going back comes in from the left. The lock comes down over them
-// all and lifts off again.
+// The order of the views that fill the window. A later one comes in from
+// the right, and going back comes in from the left. The lock comes down
+// over them all and lifts off again. What is in a tab moves as the dock
+// moves it.
 const (
 	depthSetup = iota
 	depthMain
-	depthPage
-	depthSubpage
 	depthLock
 )
 
@@ -39,6 +38,9 @@ type stage struct {
 	// titles are the names of downloads, by hash, for a flyingTitle to
 	// find where to set out from.
 	titles map[string]*titleAt
+	// beside, where set, says a download's row and its page show side by
+	// side, so its name stands in both.
+	beside func(hash string) bool
 }
 
 type stageKey struct{}
@@ -320,7 +322,14 @@ func (t *flyingTitle) shown(home geom.Point) (geom.Point, float32) {
 // Paint implements [gunim.Node].
 func (t *flyingTitle) Paint(p *paint.Painter, f gunim.Frame, box geom.Size, kids gunim.Children) {
 	home, size := p.Transform().Apply(geom.Point{}), t.label.Size.Get(f.Theme)
-	titles := theStage(f).titles
+	st := theStage(f)
+	if st.beside != nil && st.beside(t.hash) {
+		delete(st.titles, t.hash)
+		t.fly.Jump(1)
+		kids.At(0).Paint(p)
+		return
+	}
+	titles := st.titles
 	was := titles[t.hash]
 	switch {
 	case was == nil || was.frame+2 < f.Number():

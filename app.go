@@ -18,6 +18,7 @@ import (
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/driver"
 	"github.com/marrasen/gunim/single"
+	"github.com/marrasen/gunim/widget/dock"
 
 	"github.com/marrasen/veil/engine"
 	"github.com/marrasen/veil/mullvad"
@@ -47,8 +48,24 @@ type app struct {
 
 	// c is the open window's client, or the zero Client while Veil runs
 	// in the tray; view names the view it shows.
+	// "main" is the one with the tabs.
 	c    gunim.Client
+	w    *gunim.Window
 	view string
+	// tabs is where the tabs stand, over every window, and sides are the
+	// windows beside the main one. tabsRev goes up as the tabs move, so a
+	// window shows them again, and front as one is brought to the front.
+	// opener is the tab each was opened from, and lastTab the one used
+	// last.
+	tabs           dock.Layout
+	sides          map[int]*sideWindow
+	tabsRev, front int
+	opener         map[string]string
+	lastTab        string
+	// at is the window the user last did something in, and dialogs where
+	// each dialog opened.
+	at      gunim.Client
+	dialogs map[gunim.ID]gunim.Client
 
 	s settings.Settings
 	// lock is what the settings are encrypted with, or nil with no PIN
@@ -108,15 +125,16 @@ type app struct {
 	// clipSeen is the magnet link last found on the clipboard, offered
 	// once.
 	clipSeen string
-	// detail is the download the details page shows, and history each
-	// download's speeds, sampled at histAt.
-	detail  string
+	// history is each download's speeds, sampled at histAt.
 	history map[string]*speedLog
 	histAt  time.Time
-	// find is the search under way or the last one, and web the VPN's
-	// HTTP client it uses, or nil while the VPN is off.
-	find finder
-	web  *http.Client
+	// finds are the searches, by tab, and findSeq numbers them. web is
+	// the VPN's HTTP client they use, or nil while the VPN is off.
+	finds   map[string]*finder
+	findSeq int
+	web     *http.Client
+	// devOpened says the details were opened for a screenshot.
+	devOpened bool
 	// importing is the open dialog that asks about search sites in a
 	// file, or has no ID, and importSeq numbers them.
 	importing ImportState
@@ -140,10 +158,20 @@ type app struct {
 
 func (a *app) hasWindow() bool { return a.c != (gunim.Client{}) }
 
+func newApp() *app {
+	return &app{
+		events: make(chan func(*app), 64),
+		done:   map[string]bool{}, held: map[string]bool{}, history: map[string]*speedLog{},
+		tabs: newTabs(), sides: map[int]*sideWindow{}, opener: map[string]string{}, lastTab: tabDownloads,
+		dialogs: map[gunim.ID]gunim.Client{}, finds: map[string]*finder{},
+	}
+}
+
 func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
-	a := &app{ctx: ctx, quit: quit, ga: ga, events: make(chan func(*app), 64), done: map[string]bool{}, held: map[string]bool{}, history: map[string]*speedLog{}}
+	a := newApp()
+	a.ctx, a.quit, a.ga = ctx, quit, ga
 	a.stateDir, _ = settings.Dir()
 
 	// One Veil at a time: a second one started hands over and ends, and
@@ -198,7 +226,8 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 			_ = ga.TrayNotify("Veil is locked", "Open it and type your PIN or password to turn the VPN on and carry on with your downloads.")
 		}
 	} else if ok {
-		a.view = startView()
+		a.view = "main"
+		a.devTab()
 		a.startUp()
 	} else {
 		a.view = "setup"
@@ -261,18 +290,20 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 				a.windowClosed()
 				continue
 			}
+			a.at = a.c
 			a.handle(ev.Intent)
 		}
 	}
 }
 
-// startView is the view Veil opens on once it is set up and unlocked.
-func startView() string {
+// devTab opens the tab -view names.
+func (a *app) devTab() {
 	switch devView {
-	case "browser", "servers", "search", "sites":
-		return devView
+	case tabBrowser, tabServers, tabSites:
+		a.openTab(devView)
+	case "search":
+		a.openSearch()
 	}
-	return "main"
 }
 
 // startUp connects, as Veil starts or is first unlocked.
@@ -296,6 +327,7 @@ func (a *app) post(f func(*app)) {
 // show brings the window up, opening one if Veil runs in the tray.
 func (a *app) show() {
 	if a.hasWindow() {
+		a.at = a.c
 		a.c.ToFront()
 		return
 	}
@@ -308,6 +340,8 @@ func (a *app) show() {
 func (a *app) windowClosed() {
 	a.c = gunim.Client{}
 	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
+	clear(a.dialogs)
+	a.gatherTabs()
 	if a.locked {
 		return
 	}
@@ -322,8 +356,12 @@ func (a *app) windowClosed() {
 	}
 }
 
-// mount shows view as the window's one view, in place of the one before.
+// mount shows view as the window's one view, in place of the one before:
+// the setup, the lock, or the tabs. Only the tabs have windows beside it.
 func (a *app) mount(view string) {
+	if view != "main" {
+		a.gatherTabs()
+	}
 	if a.hasWindow() && a.view != "" && a.view != view {
 		_ = a.c.Unmount(gunim.ID(a.view))
 	}
@@ -341,16 +379,6 @@ func (a *app) state(view string) any {
 		return s
 	case "lock":
 		return LockState{Cold: a.cold, Busy: a.unlocking, Problem: a.lockSays, Tries: a.lockTries}
-	case "browser":
-		return a.browserState()
-	case "servers":
-		return a.serversState()
-	case "details":
-		return a.detailsState()
-	case "search":
-		return a.searchState()
-	case "sites":
-		return SitesState{Sites: slices.Clone(a.s.Sites), Prefer4K: a.s.Prefer4K, Notice: a.notice}
 	}
 	return a.mainState()
 }
@@ -364,6 +392,10 @@ func (a *app) handle(in gunim.Intent) {
 		return
 	}
 	switch in := in.(type) {
+	case dock.Change:
+		a.moveTabs(in)
+	case CloseNotice:
+		a.notice = ""
 	case GoStep:
 		if a.setup.Step == stepMullvad && in.Step == stepFolder {
 			// The way chosen on the step is the one used: a file replaces
@@ -418,7 +450,7 @@ func (a *app) handle(in gunim.Intent) {
 		return
 	case OpenURL:
 		if strings.HasPrefix(in.URL, "https://") || strings.HasPrefix(in.URL, "ms-settings:") {
-			_ = a.c.OpenLink(in.URL)
+			_ = a.in().OpenLink(in.URL)
 		}
 		return
 	case RegisterLinks:
@@ -489,12 +521,7 @@ func (a *app) handle(in gunim.Intent) {
 		a.offerFolder(in.ID)
 		return
 	case OpenDetails:
-		a.detail = in.Hash
-		a.mount("details")
-		return
-	case CloseDetails:
-		a.mount("main")
-		return
+		a.openTab(detailsPrefix + in.Hash)
 	case PauseTorrent:
 		if a.eng == nil {
 			a.notice = "Connect first: downloads pause and resume while the VPN is on."
@@ -531,33 +558,27 @@ func (a *app) handle(in gunim.Intent) {
 	case RevealTorrent:
 		if in.Path != "" {
 			if _, err := os.Stat(in.Path); err == nil {
-				_ = a.c.Reveal(in.Path)
+				_ = a.in().Reveal(in.Path)
 				return
 			}
 		}
 		_ = os.MkdirAll(in.Dir, 0o755)
-		_ = a.c.Open(in.Dir)
+		_ = a.in().Open(in.Dir)
 		return
 	case AskRemove:
-		_ = a.c.Mount(gunim.Root, "remove", "remove", RemoveState{Hash: in.Hash, Name: in.Name})
-		_ = a.c.Focus("remove")
+		a.openDialog("remove", "remove", RemoveState{Hash: in.Hash, Name: in.Name})
 		return
 	case ConfirmRemove:
 		a.forget(in.Hash, in.Files)
 	case CancelRemove:
 	case OpenBrowserSetup:
-		a.mount("browser")
-		return
-	case CloseBrowserSetup, CloseServers:
-		a.mount("main")
-		return
+		a.openTab(tabBrowser)
 	case OpenServers:
 		a.serverFilter = ""
-		a.mount("servers")
+		a.openTab(tabServers)
 		if len(a.relays.Relays) == 0 {
 			a.fetchRelays()
 		}
-		return
 	case FilterServers:
 		a.serverFilter = in.Text
 	case PickLocation:
@@ -587,7 +608,7 @@ func (a *app) handle(in gunim.Intent) {
 
 // choose opens a file dialog, and hands what was chosen to then.
 func (a *app) choose(o driver.ChooseOptions, then func(*app, []string)) {
-	c := a.c
+	c := a.in()
 	go func() {
 		paths, err := c.ChooseFiles(a.ctx, o)
 		if err == nil && len(paths) > 0 {
@@ -613,9 +634,26 @@ func (a *app) save() {
 	}
 }
 
+// publish shows everything as it stands.
 func (a *app) publish() {
-	if a.hasWindow() {
-		_ = a.c.Update(gunim.ID(a.view), a.state(a.view))
+	for _, f := range a.finds {
+		f.state = nil
+	}
+	a.send()
+}
+
+// send is publish, without working out again what the searches show.
+func (a *app) send() {
+	if a.view == "main" {
+		a.closeEmpty()
+	}
+	if !a.hasWindow() {
+		return
+	}
+	s := a.state(a.view)
+	_ = a.c.Update(gunim.ID(a.view), s)
+	for _, w := range a.sides {
+		_ = w.c.Update("main", s)
 	}
 }
 
@@ -626,7 +664,8 @@ func (a *app) mainState() MainState {
 		Folders: slices.Clone(a.s.Folders), Folder: a.s.Folder, Proxy: a.proxyAddr,
 		HasLock:          a.lock != nil,
 		KeepTorrentFiles: a.s.KeepTorrentFiles, Staging: a.s.Staging, WatchClipboard: !a.s.IgnoreClipboard,
-		Net: a.net,
+		Net:  a.net,
+		Tabs: a.tabStates(), Layout: a.tabs.Clone(), Rev: a.tabsRev, Front: a.front, FrontTab: a.lastTab,
 	}
 }
 
@@ -735,9 +774,7 @@ func (a *app) forget(hash string, files bool) {
 	delete(a.held, hash)
 	delete(a.history, hash)
 	a.shown = slices.DeleteFunc(a.shown, func(s engine.Status) bool { return s.Hash == hash })
-	if a.view == "details" && a.detail == hash {
-		a.mount("main")
-	}
+	a.closeTab(detailsPrefix + hash)
 }
 
 // knows says a download is listed, asked about or waiting already.
@@ -1036,18 +1073,17 @@ func (a *app) refresh() {
 		}
 	}
 	a.sampleNet()
-	if devView == "details" && !a.locked && a.detail == "" && len(a.shown) > 0 {
-		a.detail = a.shown[0].Hash
-		a.mount("details")
+	if devView == "details" && !a.locked && !a.devOpened && len(a.shown) > 0 {
+		a.devOpened = true
+		a.openTab(detailsPrefix + a.shown[0].Hash)
 	}
-	switch a.view {
-	case "main", "browser", "details":
+	switch {
+	case a.view != "main":
+	case len(a.shown) != listed:
+		// The searches say what is in Veil already.
 		a.publish()
-	case "search":
-		// Only what is in Veil changes by itself.
-		if len(a.shown) != listed {
-			a.publish()
-		}
+	default:
+		a.send()
 	}
 }
 
