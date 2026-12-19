@@ -58,6 +58,8 @@ func (e *Engine) storageFor(dir string) storage.ClientImpl {
 // Dir.
 type Target struct {
 	Dir, Staging string
+	// Programs says the user knows it holds programs and wants it.
+	Programs bool
 }
 
 // AddMagnet starts a download from a magnet link.
@@ -99,7 +101,7 @@ func specFrom(mi *metainfo.MetaInfo) (*torrent.TorrentSpec, error) {
 }
 
 func newRecord(to Target, magnet string) record {
-	r := record{Dir: to.Dir, Staging: to.Staging, Magnet: magnet}
+	r := record{Dir: to.Dir, Staging: to.Staging, Magnet: magnet, Programs: to.Programs}
 	if r.Staging != "" && samePath(r.Staging, r.Dir) {
 		r.Staging = ""
 	}
@@ -180,7 +182,8 @@ func (e *Engine) keepMeta(h metainfo.Hash, mi *metainfo.MetaInfo) {
 
 // start downloads everything once the torrent's metadata is in, and
 // keeps the metadata so the download resumes on the next run. A download
-// with a staging folder moves out of it once it is complete.
+// with a staging folder moves out of it once it is complete. One that
+// holds programs is paused until the user lets it go on.
 func (e *Engine) start(t *torrent.Torrent) {
 	go func() {
 		select {
@@ -190,7 +193,6 @@ func (e *Engine) start(t *torrent.Torrent) {
 		case <-e.cl.Closed():
 			return
 		}
-		t.DownloadAll()
 		mi := t.Metainfo()
 		if len(mi.PieceLayers) == 0 {
 			mi.PieceLayers = nil
@@ -201,8 +203,16 @@ func (e *Engine) start(t *torrent.Torrent) {
 		r, ok := e.records[h]
 		if ok {
 			e.keepMeta(h, &mi)
+			e.programs[h] = ProgramsIn(t.Info())
+			if len(e.programs[h]) > 0 && !r.Programs && !r.Paused {
+				r.Paused = true
+				e.records[h] = r
+				e.writeRecord(h)
+				e.pause(t)
+			}
 		}
 		e.mu.Unlock()
+		t.DownloadAll()
 		if !ok || r.Staging == "" {
 			return
 		}
@@ -353,6 +363,9 @@ func (e *Engine) SetPaused(hash string, paused bool) error {
 	r, ok := e.records[h]
 	if ok {
 		r.Paused = paused
+		if !paused && len(e.programs[h]) > 0 {
+			r.Programs = true
+		}
 		e.records[h] = r
 		e.writeRecord(h)
 		if st, moving := e.moving[h]; moving {
@@ -366,9 +379,27 @@ func (e *Engine) SetPaused(hash string, paused bool) error {
 			e.pause(t)
 		} else {
 			e.unpause(t)
+			t.AddPeers(linkPeers(r.Magnet))
 		}
 	}
 	return nil
+}
+
+// linkPeers are the peers a magnet link names. One tried just as its
+// download was paused was turned away and forgotten, so they are told of
+// again as it goes on.
+func linkPeers(magnet string) (out []torrent.PeerInfo) {
+	if magnet == "" {
+		return nil
+	}
+	spec, err := torrent.TorrentSpecFromMagnetUri(magnet)
+	if err != nil {
+		return nil
+	}
+	for _, a := range spec.PeerAddrs {
+		out = append(out, torrent.PeerInfo{Addr: torrent.StringAddr(a), Source: torrent.PeerSourceDirect, Trusted: true})
+	}
+	return out
 }
 
 func (e *Engine) pause(t *torrent.Torrent) {
@@ -413,41 +444,48 @@ func (e *Engine) resume() {
 	}
 }
 
+// ErrMoving says a download's files can't be deleted while they move out
+// of the staging folder.
+var ErrMoving = errors.New("its files are being moved right now. Try again once that is done")
+
 // Remove stops a download and forgets it: its metadata, the magnet link
 // it came from, the folder it went to and its record of done pieces all
-// go. Only what it downloaded stays, unless deleteFiles deletes that too.
-func (e *Engine) Remove(hash string, deleteFiles bool) error {
+// go. Only what it downloaded stays, unless files deletes that too.
+func (e *Engine) Remove(hash string, files bool) error {
 	var h metainfo.Hash
 	if err := h.FromHexString(hash); err != nil {
 		return err
 	}
-	var name string
-	t, ok := e.cl.Torrent(h)
-	if ok {
-		if t.Info() != nil {
-			name = t.Name()
-		}
-		t.Drop()
-	}
 	e.mu.Lock()
+	if _, moving := e.moving[h]; moving && files {
+		e.mu.Unlock()
+		return ErrMoving
+	}
+	// Unlisted, it can't start to move.
 	r := e.records[h]
 	delete(e.last, h)
 	delete(e.records, h)
 	delete(e.problems, h)
+	delete(e.programs, h)
 	e.mu.Unlock()
+	var info *metainfo.Info
+	if t, ok := e.cl.Torrent(h); ok {
+		info = t.Info()
+		t.Drop()
+	}
 	err := e.vault.forget(h)
 	if d, ok := e.pc.(storage.PieceCompletionTorrentDeleter); ok {
 		err = errors.Join(err, d.DeleteTorrent(h))
 	}
-	if deleteFiles && safeName(name) && r.where() != "" {
-		err = errors.Join(err, os.RemoveAll(filepath.Join(r.where(), name)))
+	if files && info != nil && r.where() != "" {
+		err = errors.Join(err, deleteFiles(r.where(), info))
 	}
 	return err
 }
 
 // Forget removes what Veil keeps about a download while no engine runs,
-// as Remove does: the downloaded files stay. key is the one New takes.
-func Forget(stateDir string, key []byte, hash string) error {
+// as Remove does. key is the one New takes.
+func Forget(stateDir string, key []byte, hash string, files bool) error {
 	var h metainfo.Hash
 	if err := h.FromHexString(hash); err != nil {
 		return err
@@ -456,7 +494,11 @@ func Forget(stateDir string, key []byte, hash string) error {
 	if err != nil {
 		return err
 	}
-	err = errors.Join(Encrypt(stateDir, key), v.forget(h))
+	err = Encrypt(stateDir, key)
+	if files {
+		err = errors.Join(err, v.deleteFiles(h))
+	}
+	err = errors.Join(err, v.forget(h))
 	if pc, perr := v.pieces(); perr == nil {
 		if d, ok := pc.(storage.PieceCompletionTorrentDeleter); ok {
 			err = errors.Join(err, d.DeleteTorrent(h))
@@ -465,4 +507,30 @@ func Forget(stateDir string, key []byte, hash string) error {
 	}
 	scrub(stateDir)
 	return err
+}
+
+// deleteFiles deletes what a download has downloaded, going by its
+// record and metadata. Without metadata nothing was downloaded yet.
+func (v *vault) deleteFiles(h metainfo.Hash) error {
+	b, err := v.read(v.path(h, metaExt))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var r record
+	var info metainfo.Info
+	if err == nil {
+		var mi *metainfo.MetaInfo
+		if mi, err = metainfo.Load(bytes.NewReader(b)); err == nil {
+			info, err = mi.UnmarshalInfo()
+		}
+	}
+	if err == nil {
+		if b, err = v.read(v.path(h, recordExt)); err == nil {
+			err = json.Unmarshal(b, &r)
+		}
+	}
+	if err != nil || r.where() == "" {
+		return errors.New("Veil couldn't tell which files it downloaded, so they are still there")
+	}
+	return deleteFiles(r.where(), &info)
 }

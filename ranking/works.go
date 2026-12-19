@@ -11,6 +11,8 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/marrasen/veil/programs"
 )
 
 // Search results as works, not rows.
@@ -392,10 +394,14 @@ func releaseScore(r *reading) int {
 	if r.repack {
 		s++
 	}
-	if r.audio || r.clip || r.book {
+	// A name may end in a web address, which ".com" is no program in.
+	program := programs.Is(h.Name) && !strings.HasSuffix(strings.ToLower(h.Name), ".com")
+	if r.audio || r.clip || r.book || program {
 		s -= 100
 	}
 	switch {
+	case program:
+		r.note = "a program, not a film or show — likely malware"
 	case r.audio:
 		r.note = "music, not a film or show"
 	case r.clip:

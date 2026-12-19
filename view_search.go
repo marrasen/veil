@@ -296,24 +296,24 @@ type copyLine struct {
 	hash   string
 	tag    *widget.Badge
 	head   *widget.Label
+	name   *widget.Label
 	detail *widget.Label
-	tip    *widget.Tooltip
 	get    *widget.Button
 }
 
 func newCopyLine(c SearchCopy) *copyLine {
-	l := &copyLine{tag: widget.NewBadge("x"), head: widget.NewLabel(""), detail: widget.NewLabel("")}
+	l := &copyLine{tag: widget.NewBadge("x"), head: widget.NewLabel(""), name: widget.NewLabel(""), detail: widget.NewLabel("")}
 	l.head.Features, l.head.MaxLines = "tnum", 1
-	l.detail.Size, l.detail.Color, l.detail.MaxLines = smallText, faintInk, 1
+	l.detail.Size, l.detail.Color, l.detail.MaxLines = smallText, faintInk, 2
+	l.name.Size, l.name.MaxLines = smallText, 3
 	top := widget.Row(l.head, l.tag)
 	top.Cross, top.PartGaps = widget.CrossCenter, true
-	words := widget.Column(top, l.detail)
+	words := widget.Column(top, l.name, l.detail)
 	words.Cross = widget.CrossStretch
-	l.tip = widget.NewTooltip(words, "")
 	l.get = widget.NewButton("Download")
 	l.get.Icon, l.get.Small = icon.Download, true
 	l.get.OnClick = func(*gunim.UI) gunim.Intent { return GetHit{Hash: l.hash} }
-	row := widget.Row(l.tip, l.get).Grow(l.tip, 1)
+	row := widget.Row(words, l.get).Grow(words, 1)
 	row.Cross = widget.CrossCenter
 	l.Pad = widget.NewPad(row)
 	l.Pad.Padding = theme.Fixed(geom.Insets{Top: 5, Bottom: 5})
@@ -332,11 +332,11 @@ func (l *copyLine) set(c SearchCopy, u *gunim.UI) {
 	}
 	l.tag.SetHidden(c.Tag == "", u)
 	l.head.Text = c.Head
-	l.detail.Text = c.Detail
-	if c.Detail == "" {
-		l.detail.Text = c.Name
+	l.name.Text = c.Name
+	l.detail.Text = "Found on " + c.Sites
+	if c.Detail != "" {
+		l.detail.Text = c.Detail + " · found on " + c.Sites
 	}
-	l.tip.Text = c.Name + " (on " + c.Sites + ")"
 	l.get.Label, l.get.Icon, l.get.Disabled, l.get.Why = "Download", icon.Download, c.InVeil, ""
 	if c.InVeil {
 		l.get.Label, l.get.Icon, l.get.Why = "In Veil", icon.Check, "It is in your downloads already"

@@ -70,6 +70,8 @@ type Engine struct {
 	// why a download's files couldn't move.
 	moving   map[metainfo.Hash]Status
 	problems map[metainfo.Hash]string
+	// programs names the programs in each download.
+	programs map[metainfo.Hash][]string
 }
 
 // record is what Veil keeps about a download to start it again on the
@@ -82,6 +84,8 @@ type record struct {
 	Staging string `json:"staging,omitempty"`
 	Magnet  string `json:"magnet,omitempty"`
 	Paused  bool   `json:"paused,omitempty"`
+	// Programs says the user wants it though it holds programs.
+	Programs bool `json:"programs,omitempty"`
 }
 
 // where is the folder the download's files are in now.
@@ -160,7 +164,7 @@ func New(t Network, stateDir string, key []byte, oldDir string, port int) (*Engi
 
 	e := &Engine{cl: cl, tun: t, stateDir: stateDir, vault: v, oldDir: oldDir, pc: pc, conns: cfg.EstablishedConnsPerTorrent,
 		last: map[metainfo.Hash]sample{}, stores: map[string]storage.ClientImplCloser{}, records: map[metainfo.Hash]record{},
-		moving: map[metainfo.Hash]Status{}, problems: map[metainfo.Hash]string{}}
+		moving: map[metainfo.Hash]Status{}, problems: map[metainfo.Hash]string{}, programs: map[metainfo.Hash][]string{}}
 	e.resume()
 	return e, nil
 }
@@ -208,6 +212,10 @@ type Status struct {
 	Completed bool
 	// Paused says the user paused it: it neither downloads nor shares.
 	Paused bool
+	// Programs names the programs in it. Held says it is paused because
+	// of them, and the user hasn't let it go on.
+	Programs []string
+	Held     bool
 	// Moving says its files are on their way from the staging folder to
 	// Dir. Problem says why they couldn't move, if they couldn't.
 	Moving  bool
@@ -267,7 +275,8 @@ func (e *Engine) statusOf(t *torrent.Torrent) Status {
 	h := t.InfoHash()
 	r := e.records[h]
 	s := Status{Hash: h.HexString(), Name: t.Name(), Peers: t.Stats().ActivePeers,
-		Dir: r.Dir, Staging: r.Staging, Paused: r.Paused, Problem: e.problems[h]}
+		Dir: r.Dir, Staging: r.Staging, Paused: r.Paused, Problem: e.problems[h],
+		Programs: e.programs[h], Held: len(e.programs[h]) > 0 && !r.Programs}
 	if s.Name == "" {
 		s.Name = h.HexString()
 	}

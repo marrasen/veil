@@ -90,9 +90,16 @@ on top; see *Lock* below.
   green when protected, amber when connecting and red when off. Click it to open the window; its menu turns the VPN on or off or quits Veil.
   Veil tells you when a download finishes. Starting Veil again just
   brings up the running one.
+- **Programs in a download**: fake films are a common way to spread malware. When
+  a download holds a program, script or shortcut (such as `.exe`), Veil stops it
+  before downloading anything and says so. It goes on only if you choose
+  *Download it anyway*. Veil goes by the files' names, doesn't look inside them
+  or inside archives such as `.zip`, and is no virus scanner.
 - **Removing a download** keeps no history. Veil deletes its copy of the
   torrent's metadata, the magnet link, the folder it went to and its record of
-  which pieces are done. Only the downloaded files stay. By default Veil also
+  which pieces are done. The downloaded files stay, unless you tick *Also delete
+  the downloaded files*: then they go for good, and other files in the same
+  folder stay. By default Veil also
   deletes a `.torrent` file you add once it is added, since it keeps its own
   copy while the download is listed; untick *Settings → Delete .torrent files once added*
   to keep them.

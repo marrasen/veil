@@ -10,6 +10,7 @@ import (
 	"github.com/marrasen/gunim/widget"
 
 	"github.com/marrasen/veil/engine"
+	"github.com/marrasen/veil/programs"
 )
 
 // The details page: one download's speed over time and its files.
@@ -153,7 +154,7 @@ func buildDetails(s DetailsState) *detailsView {
 		if f.Size > 0 {
 			pct = fmt.Sprintf("%.0f%%", float64(f.Done)*100/float64(f.Size))
 		}
-		return widget.TableRow{Cells: []string{f.Path, size(f.Size), pct}, Icon: icon.File}
+		return widget.TableRow{Cells: []string{f.Path, size(f.Size), pct}, Icon: fileIcon(f.Path)}
 	}
 	empty := widget.NewLabel("The file list comes once other peers send the torrent's details.")
 	empty.Color, empty.Align = faintInk, 1
@@ -182,6 +183,7 @@ func captioned(caption string, n gunim.Node) *widget.Flex {
 func (v *detailsView) show(s DetailsState, u *gunim.UI) {
 	v.hash = s.Hash
 	t := s.Status
+	v.status.Color = faintInk
 	v.paused = t.Paused
 	if !s.Found {
 		v.name.Text = "This download is no longer in the list"
@@ -189,11 +191,17 @@ func (v *detailsView) show(s DetailsState, u *gunim.UI) {
 	} else {
 		v.name.Text = t.Name
 		v.status.Text = describe(t)
+		if t.Held {
+			v.status.Color = badInk
+		}
 	}
 	v.pause.Disabled, v.remove.Disabled = !s.Found || t.Moving, !s.Found
 	v.pause.Label, v.pause.Icon = "Pause", icon.Pause
 	if t.Paused {
 		v.pause.Label, v.pause.Icon = "Resume", icon.Play
+	}
+	if t.Held {
+		v.pause.Label = "Download anyway"
 	}
 	v.path, v.dir = t.Path, t.Dir
 	v.where.Text = t.Dir
@@ -221,4 +229,12 @@ func (v *detailsView) show(s DetailsState, u *gunim.UI) {
 	if u != nil {
 		u.Invalidate()
 	}
+}
+
+// fileIcon marks the programs among a download's files.
+func fileIcon(path string) *icon.Icon {
+	if programs.Is(path) {
+		return icon.TriangleAlert
+	}
+	return icon.File
 }

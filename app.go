@@ -89,7 +89,9 @@ type app struct {
 	notice  string
 	shown   []engine.Status
 	done    map[string]bool
-	gen     int
+	// held says which downloads Veil stopped for the programs in them.
+	held map[string]bool
+	gen  int
 
 	proxy     *proxy.Server
 	proxyAddr string
@@ -124,7 +126,7 @@ type app struct {
 	// forgotten are downloads removed while no engine ran. An engine
 	// that was starting meanwhile may have picked them up, so it is
 	// told to remove them too.
-	forgotten []string
+	forgotten []ConfirmRemove
 	// net is what the status bar shows, and proxySeen the proxy's
 	// counters at proxyAt, to work out its rates.
 	net          NetState
@@ -141,7 +143,7 @@ func (a *app) hasWindow() bool { return a.c != (gunim.Client{}) }
 func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
-	a := &app{ctx: ctx, quit: quit, ga: ga, events: make(chan func(*app), 64), done: map[string]bool{}, history: map[string]*speedLog{}}
+	a := &app{ctx: ctx, quit: quit, ga: ga, events: make(chan func(*app), 64), done: map[string]bool{}, held: map[string]bool{}, history: map[string]*speedLog{}}
 	a.stateDir, _ = settings.Dir()
 
 	// One Veil at a time: a second one started hands over and ends, and
@@ -541,7 +543,7 @@ func (a *app) handle(in gunim.Intent) {
 		_ = a.c.Focus("remove")
 		return
 	case ConfirmRemove:
-		a.forget(in.Hash)
+		a.forget(in.Hash, in.Files)
 	case CancelRemove:
 	case OpenBrowserSetup:
 		a.mount("browser")
@@ -711,21 +713,26 @@ func (a *app) dropTorrentFile(path string) {
 
 // forget removes a download and everything Veil keeps about it: its
 // metadata, its magnet link, its record of done pieces. What it
-// downloaded stays.
-func (a *app) forget(hash string) {
+// downloaded stays, unless files says to delete that too.
+func (a *app) forget(hash string, files bool) {
 	var err error
 	if a.eng != nil {
-		err = a.eng.Remove(hash, false)
+		err = a.eng.Remove(hash, files)
+		if errors.Is(err, engine.ErrMoving) {
+			a.notice = "Not removed: " + err.Error() + "."
+			return
+		}
 	} else {
 		if err = a.makeKey(); err == nil {
-			err = engine.Forget(a.stateDir, a.s.DownloadsKey, hash)
+			err = engine.Forget(a.stateDir, a.s.DownloadsKey, hash, files)
 		}
-		a.forgotten = append(a.forgotten, hash)
+		a.forgotten = append(a.forgotten, ConfirmRemove{Hash: hash, Files: files})
 	}
 	if err != nil {
 		a.notice = "Removed, but something was left behind: " + err.Error()
 	}
 	delete(a.done, hash)
+	delete(a.held, hash)
 	delete(a.history, hash)
 	a.shown = slices.DeleteFunc(a.shown, func(s engine.Status) bool { return s.Hash == hash })
 	if a.view == "details" && a.detail == hash {
@@ -890,7 +897,7 @@ func (a *app) connect() {
 			a.tun, a.eng = t, e
 			a.setWeb(t.HTTPClient(search.Timeout))
 			for _, h := range a.forgotten {
-				_ = e.Remove(h, false)
+				_ = e.Remove(h.Hash, h.Files)
 			}
 			a.forgotten = nil
 			a.vpn, a.problem = PhaseDone, ""
@@ -989,6 +996,14 @@ func (a *app) refresh() {
 	if a.eng != nil {
 		a.shown = a.eng.Snapshot()
 		for _, t := range a.shown {
+			if was, known := a.held[t.Hash]; t.Held && known && !was {
+				name := "“" + t.Name + "” contains a program. It is likely malware."
+				if a.locked {
+					name = "It contains a program, and is likely malware."
+				}
+				_ = a.ga.TrayNotify("Veil stopped a download", name)
+			}
+			a.held[t.Hash] = t.Held
 			if !t.HaveInfo {
 				continue
 			}

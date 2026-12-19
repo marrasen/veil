@@ -36,6 +36,8 @@ type pendingLink struct {
 	link, original string
 	torrent        []byte
 	hash, dir      string
+	// programs says the user was told it holds programs.
+	programs bool
 }
 
 // takeLinks offers what was handed over.
@@ -60,7 +62,7 @@ func (a *app) addPending() {
 	}
 	var bad []string
 	for _, p := range a.pending {
-		to := engine.Target{Dir: p.dir, Staging: a.s.Staging}
+		to := engine.Target{Dir: p.dir, Staging: a.s.Staging, Programs: p.programs}
 		var err error
 		if p.original == "" {
 			err = a.eng.AddMagnet(p.link, to)

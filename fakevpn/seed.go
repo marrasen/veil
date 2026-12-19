@@ -86,7 +86,7 @@ func (s *Server) Seed(work, name string, files []SampleFile, seed uint64) (*Samp
 	if err != nil {
 		return nil, err
 	}
-	if err := eng.AddTorrent(torrent.Bytes(), engine.Target{Dir: dir}); err != nil {
+	if err := eng.AddTorrent(torrent.Bytes(), engine.Target{Dir: dir, Programs: true}); err != nil {
 		eng.Close()
 		return nil, err
 	}

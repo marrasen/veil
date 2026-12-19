@@ -51,7 +51,7 @@ func TestForget(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := Forget(dir, key, gone.HexString()); err != nil {
+		if err := Forget(dir, key, gone.HexString(), false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, boltFile)); !os.IsNotExist(err) {

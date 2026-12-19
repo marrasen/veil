@@ -207,7 +207,7 @@ func (a *app) reset() {
 	a.s, a.lock = s, nil
 	a.locked, a.cold, a.unlocking, a.lockSays, a.lockTries = false, false, false, "", 0
 	a.shown, a.offers, a.pending, a.forgotten, a.restored = nil, nil, nil, nil, ""
-	a.done, a.history = map[string]bool{}, map[string]*speedLog{}
+	a.done, a.held, a.history = map[string]bool{}, map[string]bool{}, map[string]*speedLog{}
 	a.restartProxy()
 	a.setup = a.newSetup()
 	if err != nil {

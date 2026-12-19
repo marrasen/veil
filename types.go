@@ -161,7 +161,11 @@ type (
 	ChooseTorrents struct{}
 	FilesDropped   struct{ Paths []string }
 	AskRemove      struct{ Hash, Name string }
-	ConfirmRemove  struct{ Hash string }
+	ConfirmRemove  struct {
+		Hash string
+		// Files deletes what it downloaded as well.
+		Files bool
+	}
 	CancelRemove   struct{}
 	SwitchVPN      struct{ On bool }
 	RevealTorrent  struct{ Path, Dir string }

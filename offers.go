@@ -33,6 +33,8 @@ type offer struct {
 	torrent        []byte
 	hash           string
 	name, detail   string
+	// programs says the dialog warns of programs in it.
+	programs bool
 }
 
 // AddState is what the add dialog shows.
@@ -116,8 +118,13 @@ func (a *app) offerFile(path string) {
 		return
 	}
 	files := len(info.UpvertedFiles())
+	detail := plural(files, "file", "files") + " · " + size(info.TotalLength())
+	progs := engine.ProgramsIn(&info)
+	if len(progs) > 0 {
+		detail += ". Careful: it contains “" + progs[0] + "”, which is a program. Films and shows never do, so unless you want a program, it is likely malware."
+	}
 	a.queueOffer(offer{torrent: b, original: path, hash: mi.HashInfoBytes().HexString(), name: info.BestName(),
-		detail: plural(files, "file", "files") + " · " + size(info.TotalLength())})
+		detail: detail, programs: len(progs) > 0})
 }
 
 // queueOffer queues o, unless that download is listed or asked about
@@ -191,7 +198,7 @@ func (a *app) startOffer(id int, folder string) {
 			a.s.Folder = folder
 			a.save()
 		}
-		a.pending = append(a.pending, pendingLink{link: o.link, torrent: o.torrent, original: o.original, hash: o.hash, dir: a.s.Folder})
+		a.pending = append(a.pending, pendingLink{link: o.link, torrent: o.torrent, original: o.original, hash: o.hash, dir: a.s.Folder, programs: o.programs})
 		a.addPending()
 	}
 	a.showOffer()

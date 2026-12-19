@@ -446,13 +446,16 @@ func (r *torrentRow) set(t engine.Status, u *gunim.UI) {
 	r.bar.SetValue(float32(t.Progress()), u)
 	r.stats.Text = describe(t)
 	r.stats.Color = faintInk
-	if t.Problem != "" {
+	if t.Problem != "" || t.Held {
 		r.stats.Color = badInk
 	}
 	r.paused = t.Paused
 	r.pause.Icon, r.pause.Tooltip = icon.Pause, "Pause"
 	if t.Paused {
 		r.pause.Icon, r.pause.Tooltip = icon.Play, "Resume"
+	}
+	if t.Held {
+		r.pause.Tooltip = "Download it anyway"
 	}
 	r.pause.Disabled = t.Moving
 }
@@ -461,6 +464,8 @@ func describe(t engine.Status) string {
 	switch {
 	case t.Problem != "":
 		return t.Problem
+	case t.Held:
+		return heldSays(t.Programs)
 	case t.Moving:
 		return "Complete · moving to " + t.Dir + "…"
 	case t.Paused && !t.HaveInfo:
@@ -488,6 +493,15 @@ func describe(t engine.Status) string {
 		s += " · " + eta(left)
 	}
 	return s + " · " + peers
+}
+
+// heldSays is why Veil stopped a download with programs in it.
+func heldSays(programs []string) string {
+	what := "a program, “" + programs[0] + "”"
+	if len(programs) > 1 {
+		what = fmt.Sprintf("%d programs, such as “%s”", len(programs), programs[0])
+	}
+	return "Stopped: it contains " + what + ". Films and shows never do, so it is likely malware. Don't open it. Remove it, unless you meant to download a program."
 }
 
 func plural(n int, one, many string) string {
@@ -524,15 +538,19 @@ func eta(sec float64) string {
 	return fmt.Sprintf("%.0f days left", sec/86400)
 }
 
-// buildRemove asks before a download goes. The files stay.
+// buildRemove asks before a download goes, and whether its files do too.
 func buildRemove(s RemoveState) *widget.Dialog {
 	d := widget.NewDialog(fmt.Sprintf("Remove “%s”?", s.Name))
-	body := widget.NewLabel("Veil stops downloading and sharing it, and forgets it: its torrent file, magnet link and progress records are deleted. What's already downloaded stays in your folder.")
+	body := widget.NewLabel("Veil stops downloading and sharing it, and forgets it: its torrent file, magnet link and progress records are deleted.")
 	body.LineHeight = 20
-	d.Body = body
+	files := widget.NewCheckbox("Also delete the downloaded files")
+	files.Detail = "They are deleted for good, not moved to the Recycle Bin. Without this they stay in your folder."
+	col := widget.Column(body, files)
+	col.Cross = widget.CrossStretch
+	d.Body = col
 	d.Danger = true
 	d.SetButtons("Remove", "Keep")
-	d.OnAccept = widget.Sends(ConfirmRemove{Hash: s.Hash})
+	d.OnAccept = func(*gunim.UI) gunim.Intent { return ConfirmRemove{Hash: s.Hash, Files: files.Checked()} }
 	d.OnDismiss = widget.Sends(CancelRemove{})
 	return d
 }

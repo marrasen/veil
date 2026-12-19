@@ -36,6 +36,8 @@ func TestBest(t *testing.T) {
 			[]Hit{hit("atmos", "Film 2024 2160p WEB-DL DDP5.1 Atmos SDR H265", 900, 15), hit("hdr", "Film 2024 2160p WEB-DL HDR DDP5.1 H265", 60, 15)}},
 		{"a whole disc doesn't win on HDR", uhd, "web", "2160p",
 			[]Hit{hit("disc", "Film 2024 2160p UHD BluRay REMUX HDR TrueHD Atmos 7.1 HEVC", 79, 69), hit("web", "Film 2024 2160p WEB-DL DDP5.1 H265", 70, 15)}},
+		{"a program is never Best", hd, "film", "1080p",
+			[]Hit{hit("program", "Film 2024 1080p WEB-DL H264.exe", 9000, 4), hit("film", "Film 2024 1080p WEB-DL H264 [www.site.com]", 100, 4)}},
 		{"a camera copy is never Best", hd, "uhd", "no good 1080p; 2160p",
 			[]Hit{hit("cam", "Film 2024 1080p HDCAM x265", 9000, 2), hit("uhd", "Film 2024 2160p BluRay x265", 100, 14)}},
 	} {

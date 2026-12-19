@@ -298,3 +298,106 @@ func TestEncryptsOldList(t *testing.T) {
 		e.Close()
 	}
 }
+
+// A download with a program in it stops before it fetches anything, also
+// across a restart, and goes on once the user says so. Removed with its
+// files, complete or not and with the engine on or off, it leaves the
+// folder as it was.
+func TestProgramHeldThenFilesDeleted(t *testing.T) {
+	srv, tun := up(t)
+	work := t.TempDir()
+	files := []SampleFile{{Path: "Film.mkv.exe", Size: 3 << 20}, {Path: "sub/b.bin", Size: 700 << 10}}
+	sample, err := srv.Seed(filepath.Join(work, "net"), "Fake film", files, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sample.Close()
+	state, done, key := filepath.Join(work, "state"), filepath.Join(work, "done"), engine.NewKey()
+	// The user's own file, in a folder of the same name.
+	own := filepath.Join(done, "Fake film", "mine.txt")
+	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(own, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clean := func(when string) {
+		t.Helper()
+		var left []string
+		_ = filepath.WalkDir(done, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && p != done {
+				left = append(left, d.Name())
+			}
+			return nil
+		})
+		if strings.Join(left, " ") != "Fake film mine.txt" {
+			t.Errorf("%s: left %v", when, left)
+		}
+	}
+	start := func() *engine.Engine {
+		t.Helper()
+		e, err := engine.New(tun, state, key, "", 30003)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+
+	e := start()
+	defer func() { e.Close() }()
+	if err := e.AddMagnet(sample.Magnet, engine.Target{Dir: done}); err != nil {
+		t.Fatal(err)
+	}
+	held := func(s engine.Status) bool { return s.Held }
+	s := waitFor(t, e, sample.Hash, 30*time.Second, held)
+	if !s.Paused || len(s.Programs) != 1 || s.Programs[0] != "Film.mkv.exe" {
+		t.Errorf("held as %+v", s)
+	}
+	time.Sleep(time.Second)
+	if s = waitFor(t, e, sample.Hash, time.Second, held); s.Done != 0 {
+		t.Errorf("it downloaded %d bytes while held", s.Done)
+	}
+	e.Close()
+	e = start()
+	waitFor(t, e, sample.Hash, 10*time.Second, held)
+	if err := e.SetPaused(sample.Hash, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, sample.Hash, time.Second, func(s engine.Status) bool { return !s.Held && !s.Paused })
+	if err := e.Remove(sample.Hash, true); err != nil {
+		t.Fatal(err)
+	}
+	clean("held")
+
+	// Wanted from the start, it isn't held, and completes.
+	want := engine.Target{Dir: done, Programs: true}
+	complete := func(s engine.Status) bool { return s.Completed && !s.Held && !s.Paused }
+	if err := e.AddMagnet(sample.Magnet, want); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, sample.Hash, 60*time.Second, complete)
+	if err := e.Remove(sample.Hash, true); err != nil {
+		t.Fatal(err)
+	}
+	clean("complete")
+
+	// The same with the engine off.
+	if err := e.AddMagnet(sample.Magnet, want); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, sample.Hash, 60*time.Second, complete)
+	e.Close()
+	part := filepath.Join(done, "Fake film", "sub", "b.bin")
+	// Closed at once, it may have that name still.
+	if err := os.Rename(part, part+".part"); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := engine.Forget(state, key, sample.Hash, true); err != nil {
+		t.Fatal(err)
+	}
+	clean("engine off")
+	e = start()
+	if got := e.Snapshot(); len(got) != 0 {
+		t.Errorf("still listed: %+v", got)
+	}
+}
