@@ -78,6 +78,10 @@ type (
 		Notice   string
 		Location string
 		Torrents []engine.Status
+		// Speeds are their speeds lately, by hash, while the list of them
+		// shows, and Table how the list is sorted and which columns it has.
+		Speeds map[string]SpeedState
+		Table  settings.Table
 		// Folders are where downloads can go, and Folder the one new
 		// ones go to.
 		Folders []settings.Folder

@@ -11,6 +11,7 @@ import (
 
 	"github.com/marrasen/veil/engine"
 	"github.com/marrasen/veil/programs"
+	"github.com/marrasen/veil/settings"
 )
 
 // The details page: one download's speed over time and its files.
@@ -53,12 +54,16 @@ type (
 		Hash string
 		On   bool
 	}
+	// ArrangeTable sorts the list of downloads, and shows and hides its
+	// columns.
+	ArrangeTable struct{ Table settings.Table }
 )
 
 func init() {
 	gunim.RegisterType[DetailsState]("veil.details")
 	gunim.RegisterType[OpenDetails]("veil.opendetails")
 	gunim.RegisterType[PauseTorrent]("veil.pause")
+	gunim.RegisterType[ArrangeTable]("veil.arrange")
 }
 
 // detailsState is how download hash stands.

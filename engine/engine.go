@@ -72,7 +72,19 @@ type Engine struct {
 	problems map[metainfo.Hash]string
 	// programs names the programs in each download.
 	programs map[metainfo.Hash][]string
+	// counted is how much of each download's traffic its record holds
+	// already, since the client took it on. unsaved are the records with
+	// traffic not yet on disk, written every saveEvery; savedAt is when
+	// they last were.
+	counted map[metainfo.Hash]traffic
+	unsaved map[metainfo.Hash]bool
+	savedAt time.Time
 }
+
+// saveEvery is how often the downloads' totals go to disk.
+const saveEvery = 30 * time.Second
+
+type traffic struct{ down, up int64 }
 
 // record is what Veil keeps about a download to start it again on the
 // next run: where it goes, where it downloads until it is complete, the
@@ -86,6 +98,13 @@ type record struct {
 	Paused  bool   `json:"paused,omitempty"`
 	// Programs says the user wants it though it holds programs.
 	Programs bool `json:"programs,omitempty"`
+	// Added is when it was added, and Finished when it was complete.
+	// They are unset where an earlier Veil didn't note them.
+	Added    time.Time `json:"added,omitzero"`
+	Finished time.Time `json:"finished,omitzero"`
+	// Down and Up are the bytes downloaded and shared, over every run.
+	Down int64 `json:"down,omitempty"`
+	Up   int64 `json:"up,omitempty"`
 }
 
 // where is the folder the download's files are in now.
@@ -164,7 +183,8 @@ func New(t Network, stateDir string, key []byte, oldDir string, port int) (*Engi
 
 	e := &Engine{cl: cl, tun: t, stateDir: stateDir, vault: v, oldDir: oldDir, pc: pc, conns: cfg.EstablishedConnsPerTorrent,
 		last: map[metainfo.Hash]sample{}, stores: map[string]storage.ClientImplCloser{}, records: map[metainfo.Hash]record{},
-		moving: map[metainfo.Hash]Status{}, problems: map[metainfo.Hash]string{}, programs: map[metainfo.Hash][]string{}}
+		moving: map[metainfo.Hash]Status{}, problems: map[metainfo.Hash]string{}, programs: map[metainfo.Hash][]string{},
+		counted: map[metainfo.Hash]traffic{}, unsaved: map[metainfo.Hash]bool{}, savedAt: time.Now()}
 	e.resume()
 	return e, nil
 }
@@ -224,6 +244,19 @@ type Status struct {
 	// complete and moved, is the folder it downloads in. Path is the
 	// file or folder it makes, where it is now, once its name is known.
 	Dir, Staging, Path string
+	// Added and Finished are when it was added and when it was complete,
+	// or zero where that isn't known. Downloaded and Uploaded are the
+	// bytes received and shared, over every run.
+	Added, Finished      time.Time
+	Downloaded, Uploaded int64
+}
+
+// Ratio is how much was shared for each byte downloaded.
+func (s Status) Ratio() float64 {
+	if s.Downloaded <= 0 {
+		return 0
+	}
+	return float64(s.Uploaded) / float64(s.Downloaded)
 }
 
 // Progress is how far the download is, from 0 to 1.
@@ -246,6 +279,8 @@ func (e *Engine) Snapshot() []Status {
 		if _, ok := e.moving[h]; ok {
 			continue
 		}
+		e.count(t)
+		e.noteFinished(t)
 		s := e.statusOf(t)
 		st := t.Stats()
 		down := st.BytesReadUsefulData.Int64()
@@ -266,8 +301,54 @@ func (e *Engine) Snapshot() []Status {
 	for _, s := range e.moving {
 		out = append(out, s)
 	}
+	if now.Sub(e.savedAt) >= saveEvery {
+		e.saveCounts()
+	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
+}
+
+// count adds t's traffic since the last count to its record. The caller
+// holds e.mu.
+func (e *Engine) count(t *torrent.Torrent) {
+	h := t.InfoHash()
+	r, ok := e.records[h]
+	if !ok {
+		return
+	}
+	st := t.Stats()
+	now, was := traffic{st.BytesReadUsefulData.Int64(), st.BytesWrittenData.Int64()}, e.counted[h]
+	if now == was {
+		return
+	}
+	r.Down += max(now.down-was.down, 0)
+	r.Up += max(now.up-was.up, 0)
+	e.records[h], e.counted[h], e.unsaved[h] = r, now, true
+}
+
+// noteFinished notes when t was complete. One an earlier Veil added, which
+// didn't note that, is left without a date unless it downloaded just now.
+// The caller holds e.mu, and has counted t.
+func (e *Engine) noteFinished(t *torrent.Torrent) {
+	h := t.InfoHash()
+	r, ok := e.records[h]
+	if !ok || !r.Finished.IsZero() || t.Info() == nil || t.BytesCompleted() < t.Length() ||
+		r.Added.IsZero() && e.counted[h].down == 0 {
+		return
+	}
+	r.Finished = time.Now()
+	e.records[h] = r
+	e.writeRecord(h)
+}
+
+// saveCounts writes the records whose totals have changed. The caller
+// holds e.mu.
+func (e *Engine) saveCounts() {
+	for h := range e.unsaved {
+		e.writeRecord(h)
+	}
+	clear(e.unsaved)
+	e.savedAt = time.Now()
 }
 
 // statusOf is how t stands, without its rates. The caller holds e.mu.
@@ -276,7 +357,8 @@ func (e *Engine) statusOf(t *torrent.Torrent) Status {
 	r := e.records[h]
 	s := Status{Hash: h.HexString(), Name: t.Name(), Peers: t.Stats().ActivePeers,
 		Dir: r.Dir, Staging: r.Staging, Paused: r.Paused, Problem: e.problems[h],
-		Programs: e.programs[h], Held: len(e.programs[h]) > 0 && !r.Programs}
+		Programs: e.programs[h], Held: len(e.programs[h]) > 0 && !r.Programs,
+		Added: r.Added, Finished: r.Finished, Downloaded: r.Down, Uploaded: r.Up}
 	if s.Name == "" {
 		s.Name = h.HexString()
 	}
@@ -288,6 +370,10 @@ func (e *Engine) statusOf(t *torrent.Torrent) Status {
 		s.Seeding = t.Seeding()
 		if w := r.where(); w != "" && safeName(t.Name()) {
 			s.Path = filepath.Join(w, t.Name())
+		}
+		if r.Added.IsZero() {
+			// An earlier Veil didn't count: what is there was downloaded.
+			s.Downloaded = max(s.Downloaded, s.Done)
 		}
 	}
 	return s

@@ -2,25 +2,43 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/icon"
 	"github.com/marrasen/gunim/input"
+	"github.com/marrasen/gunim/paint"
 	"github.com/marrasen/gunim/widget"
 
 	"github.com/marrasen/veil/engine"
+	"github.com/marrasen/veil/settings"
 )
 
-// downloadsView is the downloads' tab: a field for magnet links, and the
-// downloads.
+// downloadsView is the downloads' tab: a field for magnet links, what to
+// show, and the table of downloads.
 type downloadsView struct {
 	*widget.Flex
-	magnet  *widget.TextField
-	list    *widget.List
-	empty   *widget.Fold
+	magnet *widget.TextField
+	table  *downloadTable
+	menu   *widget.ContextMenu
+	// picks are what the menu's items do.
+	picks  []func(u *gunim.UI) gunim.Intent
+	empty  *widget.Fold
+	none   *widget.Label
+	filter *widget.TextField
+	kinds  *widget.Segmented
+	tools  *widget.Fold
+	cols   *widget.MenuButton
+	// kind is the filter picked, of dlFilters, and counts how many
+	// downloads each has. all are the downloads, filtered or not.
+	kind   int
+	counts []int
+	all    []tableItem
+	// seen is how the table showed when the application last said.
+	seen    settings.Table
+	started bool
 	folders *widget.MenuButton
 	// cur is the folder new downloads go to, and choices the folders
 	// the menu lists, as last shown.
@@ -71,18 +89,39 @@ func newDownloads() *downloadsView {
 	addRow := widget.Row(v.magnet, v.folders, add, open).Grow(v.magnet, 1)
 	addRow.Cross = widget.CrossCenter
 
-	v.list = widget.NewList()
-	v.list.OnActivate = func(k widget.Key, _ *gunim.UI) gunim.Intent { return OpenDetails{Hash: string(k)} }
-	emptyText := widget.NewLabel("Nothing downloading yet. Paste a magnet link above, or drop .torrent files anywhere here.")
-	emptyText.Color = faintInk
-	emptyText.Align = 1
-	v.empty = widget.NewFold(widget.NewPad(emptyText), true)
-	listCol := widget.Column(v.empty, v.list)
-	listCol.Cross = widget.CrossStretch
-	listCol.PartGaps = true
-	scroll := widget.NewScroll(listCol)
+	v.table = newDownloadTable(func(how settings.Table, u *gunim.UI) { v.arrange(how, u) })
+	v.table.list.OnActivate = func(k widget.Key, _ *gunim.UI) gunim.Intent { return OpenDetails{Hash: string(k)} }
+	v.none = widget.NewLabel("")
+	v.none.Color, v.none.Align, v.none.Fades = faintInk, 1, true
+	v.empty = widget.NewFold(widget.NewPad(v.none), true)
+	tableCol := widget.Column(v.empty, v.table).Grow(v.table, 1)
+	tableCol.Cross, tableCol.PartGaps = widget.CrossStretch, true
+	v.menu = widget.NewContextMenu(tableCol, nil)
+	v.menu.Prepare = v.prepareMenu
+	v.menu.OnPick = func(i int, u *gunim.UI) gunim.Intent {
+		if i < len(v.picks) && v.picks[i] != nil {
+			return v.picks[i](u)
+		}
+		return nil
+	}
 
-	drop := widget.NewDropZone(scroll)
+	v.filter = widget.NewTextField()
+	v.filter.Placeholder, v.filter.Icon, v.filter.Clearable = "Filter by name or folder", icon.ListFilter, true
+	v.filter.OnChange = func(_ string, u *gunim.UI) gunim.Intent { v.refill(u); return nil }
+	v.kinds = widget.NewSegmented()
+	v.kinds.Fit = true
+	v.kinds.OnChange = func(i int, u *gunim.UI) gunim.Intent { v.kind = i; v.refill(u); return nil }
+	v.cols = widget.NewMenuButton("", nil)
+	v.cols.Icon, v.cols.Tooltip, v.cols.StayOpen = icon.Columns3, "Columns", true
+	v.cols.OnPick = func(i int, u *gunim.UI) gunim.Intent {
+		if i--; i >= 0 && i < len(tableColumns) { // the caption
+			v.toggleColumn(tableColumns[i].id, u)
+		}
+		return nil
+	}
+	v.tools = widget.NewFold(&toolRow{kinds: v.kinds, filter: v.filter, cols: v.cols}, false)
+
+	drop := widget.NewDropZone(v.menu)
 	drop.Spot = func(d input.Drop, u *gunim.UI) (widget.DropSpot, bool) {
 		b, ok := u.Bounds(drop)
 		if len(d.Paths) == 0 || !ok {
@@ -94,8 +133,8 @@ func newDownloads() *downloadsView {
 		return FilesDropped{Paths: d.Paths}
 	}
 
-	col := widget.Column(addRow, drop).Grow(drop, 1)
-	col.Cross = widget.CrossStretch
+	col := widget.Column(addRow, v.tools, drop).Grow(drop, 1)
+	col.Cross, col.PartGaps = widget.CrossStretch, true
 	pad := widget.NewPad(col)
 	v.Flex = widget.Column(pad).Grow(pad, 1)
 	v.Flex.Cross = widget.CrossStretch
@@ -104,11 +143,176 @@ func newDownloads() *downloadsView {
 
 func (v *downloadsView) show(s MainState, u *gunim.UI) {
 	v.showFolders(s)
-	v.empty.SetOpen(len(s.Torrents) == 0, u)
-	widget.Sync(v.list, u, s.Torrents,
-		func(t engine.Status) widget.Key { return widget.Key(t.Hash) },
-		newTorrentRow, (*torrentRow).set)
-	u.Invalidate()
+	if how := s.Table; !v.started || !sameTable(how, v.seen) {
+		// What the user just picked here shows already: only a change the
+		// application tells of counts.
+		v.started, v.seen = true, how
+		v.table.set(how, u)
+		v.showColumns()
+	}
+	v.all = v.all[:0]
+	for _, t := range s.Torrents {
+		v.all = append(v.all, tableItem{Status: t, Speed: s.Speeds[t.Hash], Offline: s.VPN != PhaseDone, Where: folderName(t.Dir, s.Folders)})
+	}
+	v.refill(u)
+}
+
+func sameTable(a, b settings.Table) bool {
+	return a.Sort == b.Sort && a.Desc == b.Desc && slices.Equal(a.Hidden, b.Hidden)
+}
+
+// refill shows the downloads the filter lets through, sorted.
+func (v *downloadsView) refill(u *gunim.UI) {
+	counts := make([]int, len(dlFilters))
+	items := make([]tableItem, 0, len(v.all))
+	for _, t := range v.all {
+		st := t.state()
+		for i, f := range dlFilters {
+			if f.has(st) {
+				counts[i]++
+			}
+		}
+		if dlFilters[v.kind].has(st) && t.matches(v.filter.Text()) {
+			items = append(items, t)
+		}
+	}
+	if !slices.Equal(counts, v.counts) {
+		v.counts = counts
+		kinds := make([]widget.SegmentedItem, len(dlFilters))
+		for i, f := range dlFilters {
+			kinds[i] = widget.SegmentedItem{Key: widget.Key(f.title), Label: fmt.Sprintf("%s %d", f.title, counts[i])}
+		}
+		v.kinds.SetItems(kinds, u)
+	}
+	sortItems(items, v.table.how)
+	v.tools.SetOpen(len(v.all) > 0, u)
+	if len(items) == 0 {
+		v.none.Text = "Nothing downloading yet. Paste a magnet link above, or drop .torrent files anywhere here."
+		if len(v.all) > 0 {
+			v.none.Text = "None of the downloads match the filter."
+		}
+	}
+	v.empty.SetOpen(len(items) == 0, u)
+	widget.Sync(v.table.list, u, items,
+		func(t tableItem) widget.Key { return widget.Key(t.Hash) },
+		func(t tableItem) *tableRow { return newTableRow(v.table, t) }, (*tableRow).set)
+	if u != nil {
+		u.Invalidate()
+	}
+}
+
+// arrange shows the table as how says, and has it kept.
+func (v *downloadsView) arrange(how settings.Table, u *gunim.UI) {
+	v.table.set(how, u)
+	v.showColumns()
+	v.refill(u)
+	u.Send(v.table, ArrangeTable{Table: how})
+}
+
+func (v *downloadsView) toggleColumn(id string, u *gunim.UI) {
+	how := v.table.how
+	how.Hidden = slices.Clone(how.Hidden)
+	if i := slices.Index(how.Hidden, id); i >= 0 {
+		how.Hidden = slices.Delete(how.Hidden, i, i+1)
+	} else {
+		how.Hidden = append(how.Hidden, id)
+	}
+	v.arrange(how, u)
+}
+
+// columnItems lists the columns, ticked where they show.
+func (v *downloadsView) columnItems() []widget.MenuItem {
+	items := []widget.MenuItem{{Label: "Columns", Caption: true}}
+	for _, c := range tableColumns {
+		items = append(items, widget.MenuItem{Label: c.title, Checked: !slices.Contains(v.table.how.Hidden, c.id)})
+	}
+	return items
+}
+
+func (v *downloadsView) showColumns() { v.cols.SetItems(v.columnItems()) }
+
+// prepareMenu fills the menu for what the secondary button was pressed on:
+// the titles, or a download.
+func (v *downloadsView) prepareMenu(at geom.Point, u *gunim.UI) bool {
+	in, ok := u.Bounds(v.menu)
+	if !ok {
+		return false
+	}
+	at = at.Add(in.Min)
+	v.picks = v.picks[:0]
+	if b, ok := u.Bounds(v.table.head); ok && b.Contains(at) {
+		v.menu.SetItems(v.columnItems())
+		v.picks = append(v.picks, nil)
+		for _, c := range tableColumns {
+			v.picks = append(v.picks, func(u *gunim.UI) gunim.Intent { v.toggleColumn(c.id, u); return nil })
+		}
+		return true
+	}
+	r := v.table.rowAt(at, u)
+	if r == nil {
+		return false
+	}
+	t := r.item
+	var items []widget.MenuItem
+	add := func(it widget.MenuItem, in gunim.Intent) {
+		items = append(items, it)
+		v.picks = append(v.picks, func(*gunim.UI) gunim.Intent { return in })
+	}
+	add(widget.MenuItem{Label: "Open details", Icon: icon.FileDown}, OpenDetails{Hash: t.Hash})
+	switch {
+	case t.Held:
+		add(widget.MenuItem{Label: "Download it anyway", Icon: icon.Play}, PauseTorrent{Hash: t.Hash})
+	case t.Paused:
+		add(widget.MenuItem{Label: "Resume", Icon: icon.Play, Disabled: t.Moving}, PauseTorrent{Hash: t.Hash})
+	default:
+		add(widget.MenuItem{Label: "Pause", Icon: icon.Pause, Disabled: t.Moving}, PauseTorrent{Hash: t.Hash, On: true})
+	}
+	add(widget.MenuItem{Label: "Show in folder", Icon: icon.FolderOpen}, RevealTorrent{Path: t.Path, Dir: t.Dir})
+	add(widget.MenuItem{Label: "Remove…", Icon: icon.Trash2, Danger: true, Break: true}, AskRemove{Hash: t.Hash, Name: t.Name})
+	v.menu.SetItems(items)
+	return true
+}
+
+// toolRow is the filters and the columns' menu: in one row, or in two where
+// there is no room.
+type toolRow struct {
+	kinds  *widget.Segmented
+	filter *widget.TextField
+	cols   *widget.MenuButton
+}
+
+// Children implements [gunim.Composite].
+func (r *toolRow) Children() []gunim.Node { return []gunim.Node{r.kinds, r.filter, r.cols} }
+
+// Layout implements [gunim.Node].
+func (r *toolRow) Layout(c gunim.Constraints, f gunim.Frame, kids gunim.Children) geom.Size {
+	w, gap := c.Max.W, widget.Gap.Get(f.Theme)
+	loose := gunim.Loose(geom.Sz(w, c.Max.H))
+	kinds, filter, cols := kids.At(0), kids.At(1), kids.At(2)
+	k, b := kinds.Layout(loose), cols.Layout(loose)
+	x, y := k.W+gap, float32(0)
+	if w-x-gap-b.W < 160 {
+		x, y = 0, k.H+gap
+	}
+	room := max(w-x-gap-b.W, 0)
+	t := filter.Layout(gunim.Constraints{Min: geom.Sz(room, 0), Max: geom.Sz(room, c.Max.H)})
+	h := max(t.H, b.H)
+	if y == 0 {
+		h = max(h, k.H)
+		kinds.Place(geom.Pt(0, (h-k.H)/2))
+	} else {
+		kinds.Place(geom.Point{})
+	}
+	filter.Place(geom.Pt(x, y+(h-t.H)/2))
+	cols.Place(geom.Pt(w-b.W, y+(h-b.H)/2))
+	return c.Constrain(geom.Sz(w, y+h))
+}
+
+// Paint implements [gunim.Node].
+func (r *toolRow) Paint(p *paint.Painter, _ gunim.Frame, _ geom.Size, kids gunim.Children) {
+	for k := range kids.All {
+		k.Paint(p)
+	}
 }
 
 // showFolders fills the folder menu: the folders to pick from, then
@@ -132,76 +336,6 @@ func (v *downloadsView) showFolders(s MainState) {
 	)
 	v.folders.SetItems(items)
 	v.folders.Label = name
-}
-
-// torrentRow is one download in the list.
-type torrentRow struct {
-	*widget.Card
-	name   *widget.Label
-	stats  *widget.Label
-	says   string
-	tick   *widget.Icon
-	tickF  *widget.Fold
-	done   bool
-	bar    *widget.ProgressBar
-	pause  *widget.IconButton
-	paused bool
-	// path is the download's file or folder, and dir the folder it
-	// goes in.
-	path, dir string
-}
-
-func newTorrentRow(t engine.Status) *torrentRow {
-	r := &torrentRow{name: widget.NewLabel(""), stats: widget.NewLabel(""), bar: widget.NewProgressBar()}
-	r.name.MaxLines = 1
-	r.stats.Size, r.stats.Color = smallText, faintInk
-	r.stats.Features = "tnum"
-	reveal := widget.NewIconButton(icon.FolderOpen, "Show in folder")
-	reveal.OnClick = func(*gunim.UI) gunim.Intent { return RevealTorrent{Path: r.path, Dir: r.dir} }
-	remove := widget.NewIconButton(icon.Trash2, "Remove")
-	remove.OnClick = func(*gunim.UI) gunim.Intent { return AskRemove{Hash: t.Hash, Name: r.name.Text} }
-	r.pause = widget.NewIconButton(icon.Pause, "Pause")
-	r.pause.OnClick = func(*gunim.UI) gunim.Intent { return PauseTorrent{Hash: t.Hash, On: !r.paused} }
-	r.tick = widget.NewIcon(icon.CircleCheck, "Complete")
-	r.tick.Color = goodInk
-	r.tickF = hFold(r.tick, false)
-	title := newFlyingTitle(t.Hash, r.name)
-	top := widget.Row(r.tickF, title, r.pause, reveal, remove).Grow(title, 1)
-	top.Cross, top.PartGaps = widget.CrossCenter, true
-	col := widget.Column(top, r.bar, r.stats)
-	col.Cross = widget.CrossStretch
-	r.Card = widget.NewCard(col)
-	r.set(t, nil)
-	return r
-}
-
-func (r *torrentRow) set(t engine.Status, u *gunim.UI) {
-	r.name.Text = t.Name
-	r.path, r.dir = t.Path, t.Dir
-	r.bar.Indeterminate = !t.HaveInfo && !t.Paused
-	r.bar.SetValue(float32(t.Progress()), u)
-	r.stats.Text = describe(t)
-	// New words fade in. The figures in them change every second, and don't.
-	r.stats.Fades = r.says != describeKind(t)
-	r.says = describeKind(t)
-	if t.Completed && !r.done && u != nil {
-		r.tick.DrawOn(500 * time.Millisecond)
-	}
-	r.done = t.Completed
-	r.tickF.SetOpen(t.Completed && !t.Held, u)
-	r.stats.Color = faintInk
-	if t.Problem != "" || t.Held {
-		r.stats.Color = badInk
-	}
-	r.paused = t.Paused
-	r.pause.Icon, r.pause.Tooltip = icon.Pause, "Pause"
-	if t.Paused {
-		r.pause.Icon, r.pause.Tooltip = icon.Play, "Resume"
-	}
-	if t.Held {
-		r.pause.Tooltip = "Download it anyway"
-	}
-	r.pause.Disabled = t.Moving
 }
 
 // describeKind tells apart the kinds of words describe gives.
@@ -239,7 +373,7 @@ func describe(t engine.Status) string {
 	}
 	if t.DownRate > 1024 {
 		left := float64(t.Size-t.Done) / t.DownRate
-		s += " · " + eta(left)
+		s += " · " + eta(left) + " left"
 	}
 	return s + " · " + peers
 }
@@ -278,13 +412,13 @@ func rate(r float64) string { return size(int64(r)) + "/s" }
 func eta(sec float64) string {
 	switch {
 	case sec < 90:
-		return "under 2 min left"
+		return "under 2 min"
 	case sec < 3600:
-		return fmt.Sprintf("%.0f min left", sec/60)
+		return fmt.Sprintf("%.0f min", sec/60)
 	case sec < 48*3600:
-		return fmt.Sprintf("%.1f h left", sec/3600)
+		return fmt.Sprintf("%.1f h", sec/3600)
 	}
-	return fmt.Sprintf("%.0f days left", sec/86400)
+	return fmt.Sprintf("%.0f days", sec/86400)
 }
 
 // buildRemove asks before a download goes, and whether its files do too.

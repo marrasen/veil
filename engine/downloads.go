@@ -19,6 +19,15 @@ import (
 
 // Close stops the client. Files stay where they are.
 func (e *Engine) Close() {
+	e.mu.Lock()
+	for _, t := range e.cl.Torrents() {
+		if _, moving := e.moving[t.InfoHash()]; !moving {
+			e.count(t)
+			e.noteFinished(t)
+		}
+	}
+	e.saveCounts()
+	e.mu.Unlock()
 	e.cl.Close()
 	e.mu.Lock()
 	for _, st := range e.stores {
@@ -101,7 +110,7 @@ func specFrom(mi *metainfo.MetaInfo) (*torrent.TorrentSpec, error) {
 }
 
 func newRecord(to Target, magnet string) record {
-	r := record{Dir: to.Dir, Staging: to.Staging, Magnet: magnet, Programs: to.Programs}
+	r := record{Dir: to.Dir, Staging: to.Staging, Magnet: magnet, Programs: to.Programs, Added: time.Now()}
 	if r.Staging != "" && samePath(r.Staging, r.Dir) {
 		r.Staging = ""
 	}
@@ -241,6 +250,8 @@ func (e *Engine) moveDone(t *torrent.Torrent) {
 		e.mu.Unlock()
 		return
 	}
+	e.count(t)
+	e.noteFinished(t)
 	st := e.statusOf(t)
 	st.Moving = true
 	e.moving[h] = st
@@ -258,7 +269,9 @@ func (e *Engine) moveDone(t *torrent.Torrent) {
 	e.mu.Lock()
 	delete(e.moving, h)
 	// The client counts afresh for the download put back.
+	e.count(t)
 	delete(e.last, h)
+	delete(e.counted, h)
 	r, still := e.records[h]
 	if still {
 		if err != nil {
@@ -464,6 +477,8 @@ func (e *Engine) Remove(hash string, files bool) error {
 	// Unlisted, it can't start to move.
 	r := e.records[h]
 	delete(e.last, h)
+	delete(e.counted, h)
+	delete(e.unsaved, h)
 	delete(e.records, h)
 	delete(e.problems, h)
 	delete(e.programs, h)

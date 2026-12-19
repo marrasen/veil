@@ -91,12 +91,24 @@ type Settings struct {
 	Favorites []string        `json:"favorites,omitempty"`
 	// Prefer4K has the search page recommend 2160p before 1080p.
 	Prefer4K bool `json:"prefer_4k,omitempty"`
+
+	// Table is how the list of downloads shows.
+	Table Table `json:"table,omitzero"`
+}
+
+// Table is how a table shows: the column it is sorted by, with the largest
+// first when Desc is set, and the columns hidden.
+type Table struct {
+	Sort   string   `json:"sort,omitempty"`
+	Desc   bool     `json:"desc,omitempty"`
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 // Clone copies s, so the copy can be read on another goroutine.
 func (s Settings) Clone() Settings {
 	s.Folders = slices.Clone(s.Folders)
 	s.Sites, s.Favorites = slices.Clone(s.Sites), slices.Clone(s.Favorites)
+	s.Table.Hidden = slices.Clone(s.Table.Hidden)
 	return s
 }
 

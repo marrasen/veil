@@ -531,6 +531,9 @@ func (a *app) handle(in gunim.Intent) {
 			a.notice = err.Error()
 		}
 		a.refresh()
+	case ArrangeTable:
+		a.s.Table = in.Table
+		a.save()
 	case WatchClipboard:
 		a.s.IgnoreClipboard = !in.On
 		a.save()
@@ -663,12 +666,28 @@ func (a *app) mainState() MainState {
 	return MainState{
 		VPN: a.vpn, Exit: a.exit, Problem: a.problem, Notice: a.notice,
 		Location: a.locationName(), Torrents: slices.Clone(a.shown),
+		Speeds: a.speeds(), Table: a.s.Clone().Table,
 		Folders: slices.Clone(a.s.Folders), Folder: a.s.Folder, Proxy: a.proxyAddr,
 		HasLock:          a.lock != nil,
 		KeepTorrentFiles: a.s.KeepTorrentFiles, Staging: a.s.Staging, WatchClipboard: !a.s.IgnoreClipboard,
 		Net:  a.net,
 		Tabs: a.tabStates(), Layout: a.tabs.Clone(), Rev: a.tabsRev, Front: a.front, FrontTab: a.lastTab,
 	}
+}
+
+// speeds are the downloads' latest speeds, while the list of them shows.
+func (a *app) speeds() map[string]SpeedState {
+	if !a.tabs.Shows(tabDownloads) {
+		return nil
+	}
+	last := func(v []float64) []float64 { return slices.Clone(v[max(len(v)-speedSpan-2, 0):]) }
+	out := make(map[string]SpeedState, len(a.shown))
+	for _, t := range a.shown {
+		if l := a.history[t.Hash]; l != nil {
+			out[t.Hash] = SpeedState{Down: last(l.down), Up: last(l.up), Samples: l.n}
+		}
+	}
+	return out
 }
 
 func (a *app) locationName() string {

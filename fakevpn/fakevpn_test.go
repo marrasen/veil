@@ -404,3 +404,46 @@ func TestProgramHeldThenFilesDeleted(t *testing.T) {
 		t.Errorf("still listed: %+v", got)
 	}
 }
+
+// When a download was added and finished, and how much went each way, are
+// kept across its move out of the staging folder and a restart.
+func TestDatesAndTotals(t *testing.T) {
+	srv, tun := up(t)
+	work := t.TempDir()
+	sample, err := srv.Seed(filepath.Join(work, "net"), "Counted sample", sampleFiles, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sample.Close()
+	state, done, key := filepath.Join(work, "state"), filepath.Join(work, "done"), engine.NewKey()
+	start := time.Now()
+	e, err := engine.New(tun, state, key, "", 30005)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AddMagnet(sample.Magnet, engine.Target{Dir: done, Staging: filepath.Join(work, "staging")}); err != nil {
+		t.Fatal(err)
+	}
+	s := waitFor(t, e, sample.Hash, 60*time.Second, func(s engine.Status) bool { return s.Completed && !s.Moving && s.Staging == "" })
+	e.Close()
+	check := func(s engine.Status) {
+		t.Helper()
+		if s.Added.Before(start) || s.Finished.Before(s.Added) || s.Finished.After(time.Now()) {
+			t.Errorf("added %v, finished %v, begun %v", s.Added, s.Finished, start)
+		}
+		if s.Downloaded < s.Size || s.Downloaded > 2*s.Size {
+			t.Errorf("downloaded %d of %d", s.Downloaded, s.Size)
+		}
+	}
+	check(s)
+	e, err = engine.New(tun, state, key, "", 30005)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	again := waitFor(t, e, sample.Hash, 20*time.Second, func(s engine.Status) bool { return s.Completed })
+	check(again)
+	if !again.Added.Equal(s.Added) || !again.Finished.Equal(s.Finished) || again.Downloaded != s.Downloaded {
+		t.Errorf("after a restart %+v, before %+v", again, s)
+	}
+}
