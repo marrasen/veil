@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"strconv"
-	"time"
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/icon"
@@ -91,8 +90,8 @@ type detailsView struct {
 	where   *widget.Link
 	pause   *widget.Button
 	remove  *widget.Button
-	downG   *widget.LiveGraph
-	upG     *widget.LiveGraph
+	downG   speedGraph
+	upG     speedGraph
 	table   *widget.Table
 	files   []engine.File
 	samples int
@@ -124,9 +123,9 @@ func newDetails(hash string) *detailsView {
 	v.where.OnClick = func(*gunim.UI) gunim.Intent { return RevealTorrent{Path: v.path, Dir: v.dir} }
 	whereRow := widget.Row(folder, v.where)
 
-	v.downG = widget.NewLiveGraph(time.Second, historyLen)
+	v.downG = newSpeedGraph(historyLen)
 	v.downG.Label = func(x float64) string { return "↓ " + rate(x) }
-	v.upG = widget.NewLiveGraph(time.Second, historyLen)
+	v.upG = newSpeedGraph(historyLen)
 	v.upG.Label = func(x float64) string { return "↑ " + rate(x) }
 	v.upG.Ink = goodInk
 	v.downG.SetRunning(true)

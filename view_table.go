@@ -166,6 +166,11 @@ var tableColumns = []tableColumn{
 	{id: "size", title: "Size", width: 80, end: true, desc: true,
 		cmp: by(func(t *tableItem) int64 { return t.Size }), known: func(t *tableItem) bool { return t.HaveInfo },
 		says: func(t *tableItem) string { return size(t.Size) }},
+	{id: "health", title: "Health", width: 104, desc: true,
+		cmp: func(a, b *tableItem) int {
+			return cmp.Or(cmp.Compare(a.Health.Level, b.Health.Level), cmp.Compare(a.Health.Seeds, b.Health.Seeds))
+		},
+		known: func(t *tableItem) bool { return t.health() > engine.HealthChecking }},
 	{id: "down", title: "Download speed", width: 144, end: true, desc: true,
 		cmp: by(func(t *tableItem) float64 { return t.DownRate })},
 	{id: "up", title: "Upload speed", width: 144, end: true, desc: true,
@@ -759,6 +764,8 @@ type tableRow struct {
 	status   *widget.Label
 	bar      *widget.ProgressBar
 	down, up *speedCell
+	health   *healthCell
+	healthT  *widget.Tooltip
 	// cells are the columns' nodes, and texts those that are only text.
 	cells []gunim.Node
 	texts map[int]*widget.Label
@@ -799,6 +806,10 @@ func newTableRow(t *downloadTable, it tableItem) *tableRow {
 			col := widget.Column(r.status, r.bar)
 			col.Cross, col.Gap = widget.CrossStretch, theme.Fixed[float32](5)
 			r.cells = append(r.cells, col)
+		case "health":
+			r.health = newHealthCell()
+			r.healthT = widget.NewTooltip(r.health, "")
+			r.cells = append(r.cells, r.healthT)
 		case "down":
 			r.cells = append(r.cells, r.down)
 		case "up":
@@ -837,6 +848,8 @@ func (r *tableRow) set(it tableItem, u *gunim.UI) {
 		}
 	}
 	r.showSpeeds(it)
+	r.health.set(it.health(), u)
+	r.healthT.Text = healthSays(it.health(), it.Health)
 
 	note := it.Problem
 	if it.Held {
@@ -956,12 +969,12 @@ func (r *tableRow) Access() access.Info {
 
 // speedCell is a speed, with a graph of its last minute.
 type speedCell struct {
-	graph *widget.LiveGraph
+	graph speedGraph
 	says  *widget.Label
 }
 
 func newSpeedCell(ink inkToken) *speedCell {
-	c := &speedCell{graph: widget.NewLiveGraph(time.Second, speedSpan), says: widget.NewLabel("")}
+	c := &speedCell{graph: newSpeedGraph(speedSpan), says: widget.NewLabel("")}
 	c.graph.Compact, c.graph.Ink = true, ink
 	// Less than this draws low, so a trickle doesn't look like a rush.
 	c.graph.Floor = 64 << 10

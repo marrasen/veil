@@ -140,6 +140,10 @@ type app struct {
 	// file, or has no ID, and importSeq numbers them.
 	importing ImportState
 	importSeq int
+	// editing is the open dialog that adds or changes a search site, and
+	// siteSeq numbers them.
+	editing siteEdit
+	siteSeq int
 	// fake is the fake VPN, with -fakevpn.
 	fake *fakeVPN
 	// forgotten are downloads removed while no engine ran. An engine
@@ -342,6 +346,7 @@ func (a *app) show() {
 func (a *app) windowClosed() {
 	a.c = gunim.Client{}
 	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
+	a.endEdit()
 	clear(a.dialogs)
 	a.gatherTabs()
 	if a.locked {

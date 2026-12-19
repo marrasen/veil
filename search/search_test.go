@@ -34,7 +34,7 @@ func TestCheck(t *testing.T) {
 		"a login":            func(s *Source) { s.URL = "https://me:pw@a.example/?q={query}" },
 		"query in the host":  func(s *Source) { s.URL = "https://{query}.example/" },
 		"query is the host":  func(s *Source) { s.URL = "https://{query}/" },
-		"no hash field":      func(s *Source) { s.Fields.Hash = "" },
+		"no hash or magnet":  func(s *Source) { s.Fields.Hash, s.Fields.Magnet = "", "" },
 		"no seeders field":   func(s *Source) { s.Fields.Seeders = "" },
 		"not an address":     func(s *Source) { s.URL = "https://%zz/{query}" },
 		"control characters": func(s *Source) { s.URL = "https://a.example/\n{query}" },

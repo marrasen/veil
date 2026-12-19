@@ -200,6 +200,17 @@ func (a *app) handleSearch(in gunim.Intent) bool {
 			a.s.Sites = slices.Delete(slices.Clone(a.s.Sites), i, i+1)
 			a.sitesChanged()
 		}
+	case EditSite:
+		a.editSite(in.Name)
+	case TrySite:
+		a.trySite(in)
+		return true
+	case SaveSite:
+		a.saveSite(in)
+	case SiteCancel:
+		if a.editing.ID == in.ID {
+			a.endEdit()
+		}
 	case Prefer4K:
 		a.s.Prefer4K = in.On
 		a.save()

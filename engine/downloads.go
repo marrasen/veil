@@ -479,6 +479,7 @@ func (e *Engine) Remove(hash string, files bool) error {
 	delete(e.last, h)
 	delete(e.counted, h)
 	delete(e.unsaved, h)
+	delete(e.lacking, h)
 	delete(e.records, h)
 	delete(e.problems, h)
 	delete(e.programs, h)

@@ -79,6 +79,9 @@ type Engine struct {
 	counted map[metainfo.Hash]traffic
 	unsaved map[metainfo.Hash]bool
 	savedAt time.Time
+	// lacking is since when some of a running download has been out of
+	// reach of the peers connected.
+	lacking map[metainfo.Hash]time.Time
 }
 
 // saveEvery is how often the downloads' totals go to disk.
@@ -184,7 +187,8 @@ func New(t Network, stateDir string, key []byte, oldDir string, port int) (*Engi
 	e := &Engine{cl: cl, tun: t, stateDir: stateDir, vault: v, oldDir: oldDir, pc: pc, conns: cfg.EstablishedConnsPerTorrent,
 		last: map[metainfo.Hash]sample{}, stores: map[string]storage.ClientImplCloser{}, records: map[metainfo.Hash]record{},
 		moving: map[metainfo.Hash]Status{}, problems: map[metainfo.Hash]string{}, programs: map[metainfo.Hash][]string{},
-		counted: map[metainfo.Hash]traffic{}, unsaved: map[metainfo.Hash]bool{}, savedAt: time.Now()}
+		counted: map[metainfo.Hash]traffic{}, unsaved: map[metainfo.Hash]bool{}, savedAt: time.Now(),
+		lacking: map[metainfo.Hash]time.Time{}}
 	e.resume()
 	return e, nil
 }
@@ -249,6 +253,8 @@ type Status struct {
 	// bytes received and shared, over every run.
 	Added, Finished      time.Time
 	Downloaded, Uploaded int64
+	// Health is how well it can be had, while it downloads.
+	Health Health
 }
 
 // Ratio is how much was shared for each byte downloaded.
@@ -282,6 +288,7 @@ func (e *Engine) Snapshot() []Status {
 		e.count(t)
 		e.noteFinished(t)
 		s := e.statusOf(t)
+		s.Health = e.healthOf(t, now)
 		st := t.Stats()
 		down := st.BytesReadUsefulData.Int64()
 		up := st.BytesWrittenData.Int64()

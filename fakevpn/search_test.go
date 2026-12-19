@@ -31,6 +31,19 @@ func TestSearchThroughTunnel(t *testing.T) {
 	if from := <-asked; !strings.HasPrefix(from, ClientIP.String()+":") {
 		t.Errorf("asked from %s, not through the tunnel", from)
 	}
+	// Trying a site whose answer Veil wasn't told how to read goes the same
+	// way.
+	srv.Handle("/new", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.RemoteAddr
+		_, _ = w.Write([]byte(`{"rows":[{"title":"Night Ferry","info_hash":"` + strings.Repeat("a", 40) + `","seeders":3}]}`))
+	}))
+	got, err := search.Try(context.Background(), c, search.Source{URL: "http://" + ServerIP.String() + "/new?q={query}"}, "night")
+	if err != nil || len(got.Hits) != 1 || got.Source.Results != "rows" {
+		t.Errorf("trying a site: %+v %v", got, err)
+	}
+	if from := <-asked; !strings.HasPrefix(from, ClientIP.String()+":") {
+		t.Errorf("tried from %s, not through the tunnel", from)
+	}
 	c.CloseIdleConnections()
 	tun.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

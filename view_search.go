@@ -62,7 +62,7 @@ func newSearchView(tab string) *searchView {
 	goBtn := widget.NewButton("Search")
 	goBtn.Kind = widget.ButtonPrimary
 	goBtn.OnClick = func(*gunim.UI) gunim.Intent { return StartSearch{Tab: v.tab, Words: v.words.Text()} }
-	sites := widget.NewIconButton(icon.Globe, "Search sites: import, share, switch on and off")
+	sites := widget.NewIconButton(icon.Globe, "Search sites: add, import, share, switch on and off")
 	sites.OnClick = widget.Sends(OpenSites{})
 	row := widget.Row(v.words, v.star, v.favorites, goBtn, sites).Grow(v.words, 1)
 	row.Cross = widget.CrossCenter
@@ -81,8 +81,9 @@ func newSearchView(tab string) *searchView {
 	v.empty.Fades = true
 	v.emptyFold = widget.NewFold(widget.NewPad(v.empty), true)
 	get := primary("Import sites from a file…", icon.FileInput, ImportSites{})
+	byHand := plain("Add a site…", icon.Plus, EditSite{})
 	left, right := widget.NewSpacer(), widget.NewSpacer()
-	v.get = widget.NewFold(widget.Row(left, get, right).Grow(left, 1).Grow(right, 1), false)
+	v.get = widget.NewFold(widget.Row(left, get, byHand, right).Grow(left, 1).Grow(right, 1), false)
 
 	v.main = newTitleList()
 	v.episodes = newTitleGroup(tab, "Single episodes")
@@ -147,7 +148,7 @@ func (v *searchView) show(s SearchState, u *gunim.UI) {
 	empty := ""
 	switch {
 	case !s.HasSites:
-		empty = "Veil comes with no search sites. Import a file of them, such as one a friend shared from their Veil."
+		empty = "Veil comes with no search sites. Import a file of them, such as one a friend shared from their Veil, or add one by its address."
 	case len(s.Titles) > 0 || s.Says != "":
 	case s.Running:
 		empty = "Searching through the VPN…"
@@ -363,7 +364,7 @@ func newSites() *sitesView {
 	about := widget.NewLabel("Veil sends the words you search for to each site that is on, through the VPN only. The sites are saved encrypted with your other settings.")
 	about.Color, about.LineHeight = faintInk, 20
 
-	none := widget.NewLabel("There are none yet. Import a file of them, such as one a friend shared from their Veil.")
+	none := widget.NewLabel("There are none yet. Import a file of them, such as one a friend shared from their Veil, or add one by its address.")
 	none.Color = faintInk
 	v.empty = widget.NewFold(none, true)
 	v.list = newTitleList()
@@ -373,7 +374,8 @@ func newSites() *sitesView {
 
 	imp := primary("Import from a file…", icon.FileInput, ImportSites{})
 	v.share = plain("Share with a friend…", icon.Share2, AskSecret{Kind: askShare})
-	buttons := widget.Row(imp, v.share)
+	add := plain("Add a site…", icon.Plus, EditSite{})
+	buttons := widget.Row(imp, add, v.share)
 	v.uhd = widget.NewCheckbox("Recommend 4K copies first")
 	v.uhd.Detail = "Without it, Veil recommends 1080p first: far smaller files that more people share."
 	v.uhd.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return Prefer4K{On: on} }
@@ -388,7 +390,7 @@ func newSites() *sitesView {
 
 func (v *sitesView) show(s SitesState, u *gunim.UI) {
 	v.empty.SetOpen(len(s.Sites) == 0, u)
-	v.share.Disabled, v.share.Why = len(s.Sites) == 0, "Import a site first"
+	v.share.Disabled, v.share.Why = len(s.Sites) == 0, "Add a site first"
 	v.uhd.SetChecked(s.Prefer4K, u)
 	widget.Sync(v.list, u, s.Sites, func(x search.Source) widget.Key { return widget.Key(strings.ToLower(x.Name)) }, newSiteLine, (*siteLine).set)
 	u.Invalidate()
@@ -404,10 +406,12 @@ func newSiteLine(s search.Source) *siteLine {
 	l := &siteLine{on: widget.NewSwitch(s.Name), host: widget.NewLabel("")}
 	l.on.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return SwitchSite{Name: s.Name, On: on} }
 	l.host.Size, l.host.Color, l.host.MaxLines = smallText, faintInk, 1
+	change := widget.NewIconButton(icon.Pencil, "Change "+s.Name)
+	change.OnClick = widget.Sends(EditSite{Name: s.Name})
 	remove := widget.NewIconButton(icon.Trash2, "Remove "+s.Name)
 	remove.OnClick = widget.Sends(RemoveSite{Name: s.Name})
 	spacer := widget.NewSpacer()
-	l.Flex = widget.Row(l.on, spacer, l.host, remove).Grow(spacer, 1)
+	l.Flex = widget.Row(l.on, spacer, l.host, change, remove).Grow(spacer, 1)
 	l.Flex.Cross = widget.CrossCenter
 	l.set(s, nil)
 	return l

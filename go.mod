@@ -3,6 +3,7 @@ module github.com/marrasen/veil
 go 1.27.1
 
 require (
+	github.com/RoaringBitmap/roaring/v2 v2.16.0
 	github.com/anacrolix/dht/v2 v2.23.1-0.20260525063928-ec3a9bd99456
 	github.com/anacrolix/generics v0.3.0
 	github.com/anacrolix/torrent v1.64.0
@@ -17,7 +18,6 @@ require (
 )
 
 require (
-	github.com/RoaringBitmap/roaring/v2 v2.16.0 // indirect
 	github.com/alecthomas/atomic v0.1.0-alpha2 // indirect
 	github.com/anacrolix/btree v0.1.1 // indirect
 	github.com/anacrolix/chansync v0.8.0 // indirect

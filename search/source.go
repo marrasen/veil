@@ -31,10 +31,11 @@ type Source struct {
 }
 
 // Fields names what each torrent in the list holds, as Source.Results does.
-// Name, Hash and Seeders are needed.
+// Name and Seeders are needed, and Hash or Magnet.
 type Fields struct {
 	Name string `json:"name"`
-	// Hash is the torrent's infohash, 40 hex digits.
+	// Hash is the torrent's infohash, 40 hex digits. Without one Veil
+	// takes it from the magnet link.
 	Hash string `json:"hash"`
 	// Magnet is its magnet link. Without one Veil makes a link of the
 	// hash and the name.
@@ -43,6 +44,11 @@ type Fields struct {
 	Size     string `json:"size,omitempty"`
 	Seeders  string `json:"seeders"`
 	Leechers string `json:"leechers,omitempty"`
+}
+
+// whole says f names all that is needed.
+func (f Fields) whole() bool {
+	return f.Name != "" && f.Seeders != "" && (f.Hash != "" || f.Magnet != "")
 }
 
 // AllowHTTP lets a source have an http address, for the fake VPN, whose
@@ -61,21 +67,30 @@ func (s Source) Check() error {
 		return errors.New("a site has no name")
 	case utf8.RuneCountInString(s.Name) > 60 || strings.ContainsFunc(s.Name, hidden):
 		return errors.New("a site's name is too long or has characters that don't show")
-	case s.Fields.Name == "" || s.Fields.Hash == "" || s.Fields.Seeders == "":
-		return fmt.Errorf("%s doesn't say where the name, hash and seeders are", s.Name)
-	case !strings.Contains(s.URL, queryMark):
-		return fmt.Errorf("%s's address has no %s in it", s.Name, queryMark)
+	case !s.Fields.whole():
+		return fmt.Errorf("%s doesn't say where the name, seeders, and hash or magnet link are", s.Name)
+	}
+	if err := s.CheckAddress(); err != nil {
+		return fmt.Errorf("%s: %w", s.Name, err)
+	}
+	return nil
+}
+
+// CheckAddress says what is wrong with s's address, or nil.
+func (s Source) CheckAddress() error {
+	if !strings.Contains(s.URL, queryMark) {
+		return errors.New("the address has no " + queryMark + " in it, where the search words go")
 	}
 	u, err := url.Parse(strings.ReplaceAll(s.URL, queryMark, "x"))
 	if err != nil || u.Host == "" || u.User != nil || len(s.URL) > 2000 || strings.ContainsFunc(s.URL, hidden) {
-		return fmt.Errorf("%s's address isn't one Veil can use", s.Name)
+		return errors.New("the address isn't one Veil can use")
 	}
 	if !schemeOK(u) {
-		return fmt.Errorf("%s's address must start with https://", s.Name)
+		return errors.New("the address must start with https://")
 	}
 	// The words go after the host, so they can't choose who is asked.
 	if at := strings.Index(s.URL, queryMark); at < len(u.Scheme)+len("://")+len(u.Host) {
-		return fmt.Errorf("%s's address has %s in the wrong place", s.Name, queryMark)
+		return errors.New("the address has " + queryMark + " in the wrong place: it goes after the site's name")
 	}
 	return nil
 }

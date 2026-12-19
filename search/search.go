@@ -66,6 +66,15 @@ func Ask(ctx context.Context, c *http.Client, s Source, words string) ([]Hit, er
 	if err := s.Check(); err != nil {
 		return nil, errors.New("its address isn't one Veil can use")
 	}
+	b, err := s.fetch(ctx, c, words)
+	if err != nil {
+		return nil, err
+	}
+	return s.read(b)
+}
+
+// fetch is what s answers for words. The caller has checked s's address.
+func (s Source) fetch(ctx context.Context, c *http.Client, words string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.address(words), nil)
@@ -94,7 +103,7 @@ func Ask(ctx context.Context, c *http.Client, s Source, words string) ([]Hit, er
 	if len(b) > maxReply {
 		return nil, errors.New("its answer was too long")
 	}
-	return s.read(b)
+	return b, nil
 }
 
 // plainly says in a few words why a request failed. The error itself holds
@@ -168,11 +177,24 @@ func has(m map[string]any, path string) bool {
 
 func (s Source) hit(row any) (Hit, bool) {
 	f := s.Fields
-	h := Hit{Name: cleanName(textOf(at(row, f.Name))), Hash: strings.ToLower(strings.TrimSpace(textOf(at(row, f.Hash)))), Sites: []string{s.Name}}
-	var hash metainfo.Hash
-	if h.Name == "" || len(h.Hash) != 40 || hash.FromHexString(h.Hash) != nil || hash.IsZero() {
+	h := Hit{Name: cleanName(textOf(at(row, f.Name))), Sites: []string{s.Name}}
+	// Of a link only the hash and the trackers are taken over: it can also
+	// name web addresses to fetch from.
+	var link metainfo.Magnet
+	if f.Magnet != "" {
+		link, _ = metainfo.ParseMagnetUri(strings.TrimSpace(textOf(at(row, f.Magnet))))
+	}
+	hash := link.InfoHash
+	if f.Hash != "" {
+		text := strings.TrimSpace(textOf(at(row, f.Hash)))
+		if len(text) != 40 || hash.FromHexString(text) != nil {
+			return h, false
+		}
+	}
+	if h.Name == "" || hash.IsZero() {
 		return h, false
 	}
+	h.Hash = hash.HexString()
 	h.Seeders = int(min(number(at(row, f.Seeders)), math.MaxInt32))
 	if f.Leechers != "" {
 		h.Leechers = int(min(number(at(row, f.Leechers)), math.MaxInt32))
@@ -181,12 +203,8 @@ func (s Source) hit(row any) (Hit, bool) {
 		h.Size = number(at(row, f.Size))
 	}
 	h.Magnet = magnet(hash, h.Name, nil)
-	if f.Magnet != "" {
-		// Only its trackers are taken over: a link can also name web
-		// addresses to fetch from, or another torrent than the row's.
-		if m, err := metainfo.ParseMagnetUri(strings.TrimSpace(textOf(at(row, f.Magnet)))); err == nil && m.InfoHash == hash {
-			h.Magnet = magnet(hash, h.Name, m.Trackers)
-		}
+	if link.InfoHash == hash {
+		h.Magnet = magnet(hash, h.Name, link.Trackers)
 	}
 	return h, true
 }

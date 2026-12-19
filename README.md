@@ -50,13 +50,29 @@ on top; see *Lock* below.
   to; **Add a folder…** there adds another on the spot. A clipboard link is
   offered once. Turn that off with *Settings → Offer magnet links on the clipboard*.
   Added while the VPN is off, a download waits and starts once it connects.
+- **The table of downloads**: click a column's title to sort by it, and again for the other way
+  round. The buttons above the table show only the downloads that are under way, paused, done or stopped, and the
+  field beside them filters by name or folder. The button at the far right, or a right-click on
+  the titles, picks which columns show. Columns that don't fit scroll sideways: drag the bar under them, or
+  turn the wheel with Shift held. Veil remembers the columns and the sorting. The dates and totals are kept in the encrypted list
+  of downloads. Downloads added before this table came have no dates.
+- **Health**: how well a running download can be had from the peers Veil is connected to. *Great* is
+  10 or more peers with all of it, *Good* 3 to 9, and *Fair* 1 or 2, or none but all the parts between them.
+  *Poor* means some parts are with nobody connected, so it can't finish yet, and *No peers* that nobody has
+  answered; both show after 2 minutes of looking. It goes by real connections, not by the numbers trackers and search sites give.
 - **Search**: the **Search** button asks search sites for torrents, all at once and
-  through the VPN only. Veil comes with no sites. Import a file of them under
+  through the VPN only. Veil comes with no sites. Add them one by one or import a file of them under
   *Settings → Search sites…*, or drop the file on the list of downloads. Veil shows the addresses before it adds
   them. Results are grouped by film, season or episode. **Best** is the copy most
   people would want: 1080p with enough seeders and a good picture, or 4K with *Recommend 4K
   copies first* on. **Download** opens the same dialog as any other download.
   The star keeps a search under the bookmark button beside it. Locking Veil closes the searches. Veil keeps no other record of what you search for.
+- **Adding a search site by hand**: *Settings → Search sites… → Add a site…* takes a name and
+  the address of a search. Press **Try it**: Veil asks the site through the VPN, works out
+  where in the answer the torrents are, and shows some it found. It works with sites that answer with
+  JSON, which is data for programs (often called an API), not with those that only have web pages.
+  Where Veil can't tell, it lists what the answer holds so you can fill in the rest. The pencil changes a site later.
+  If the address has a personal key in it, a file you share with friends has it too.
 - **Sharing search sites**: *Settings → Search sites… → Share with a friend…* writes your
   sites, and nothing else, to a `.veilsearch` file for a friend's Veil. You can give
   the file a password.
@@ -198,7 +214,8 @@ infohash and seeders. A `.veilsearch` file without a password looks like this:
 
 `{query}` is where the search words go. `results` is where the list of
 torrents is, with dots between the names; leave it out when the answer is the
-list itself. `magnet`, `size` and `leechers` are optional. The address must
+list itself. `size` and `leechers` are optional, and so is one of `hash` and `magnet`.
+A file with a site that has only `magnet` needs a Veil newer than 0.3.1. The address must
 start with `https://`. A file can't hold code, only addresses and names.
 
 ## Checking it

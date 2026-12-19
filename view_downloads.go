@@ -375,7 +375,11 @@ func describe(t engine.Status) string {
 		left := float64(t.Size-t.Done) / t.DownRate
 		s += " · " + eta(left) + " left"
 	}
-	return s + " · " + peers
+	s += " · " + peers
+	if word := healthWord(t.Health.Level); word != "" && t.Health.Level != engine.HealthChecking {
+		s += " · health: " + strings.ToLower(word)
+	}
+	return s
 }
 
 // heldSays is why Veil stopped a download with programs in it.

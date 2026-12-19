@@ -21,7 +21,7 @@ import (
 func tableDownloads() []engine.Status {
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 12, 0, 0, 0, time.Local) }
 	return []engine.Status{
-		{Hash: "aa", Name: "Alpha", HaveInfo: true, Size: 300, Done: 150, DownRate: 5 << 20, UpRate: 1 << 20, Peers: 9, Dir: "/films", Added: day(3), Downloaded: 150, Uploaded: 15},
+		{Hash: "aa", Name: "Alpha", HaveInfo: true, Size: 300, Done: 150, DownRate: 5 << 20, UpRate: 1 << 20, Peers: 9, Health: engine.Health{Level: engine.HealthGood, Seeds: 3, Peers: 9, Reach: 1}, Dir: "/films", Added: day(3), Downloaded: 150, Uploaded: 15},
 		{Hash: "bb", Name: "beta", HaveInfo: true, Size: 100, Done: 100, Completed: true, Peers: 2, Dir: "/shows", Added: day(1), Finished: day(2), Downloaded: 100, Uploaded: 400},
 		{Hash: "cc", Name: "Gamma", HaveInfo: true, Size: 200, Done: 20, Paused: true, Dir: "/films", Added: day(2), Downloaded: 20},
 		{Hash: "dd", Name: "delta", Dir: "/films"},
@@ -49,6 +49,7 @@ func TestSortDownloads(t *testing.T) {
 		{"size", false, "ee bb cc aa dd"},
 		{"size", true, "aa cc bb ee dd"},
 		{"down", true, "aa bb dd ee cc"},
+		{"health", true, "aa bb dd ee cc"},
 		{"added", false, "bb cc aa ee dd"},
 		{"added", true, "ee aa cc bb dd"},
 		{"finished", true, "bb aa dd ee cc"},
@@ -200,4 +201,45 @@ func TestTableInWindow(t *testing.T) {
 		t.Errorf("as the application says: %s", got)
 	}
 	gunimtest.Check(t, w)
+}
+
+// Every column closes and opens with its graphs drawn all the way. A graph
+// drawn with no width at all never ends, and takes all the memory.
+func TestHideColumns(t *testing.T) {
+	w := gunimtest.New(t, geom.Sz(1900, 500), widget.NewSurface())
+	w.RegisterTheme(widget.Dark())
+	var v *downloadsView
+	gunim.RegisterView(w, "downloads", func(s MainState) *downloadsView {
+		v = newDownloads()
+		v.show(s, nil)
+		return v
+	}, (*downloadsView).show)
+	s := MainState{VPN: PhaseDone, Torrents: tableDownloads(), Speeds: map[string]SpeedState{}}
+	for _, t := range s.Torrents {
+		s.Speeds[t.Hash] = SpeedState{Down: []float64{1e6, 2e6, 3e6}, Up: []float64{1e5, 2e5, 3e5}, Samples: 3}
+	}
+	c := w.Client()
+	if err := c.Mount(gunim.Root, "d", "downloads", s); err != nil {
+		t.Fatal(err)
+	}
+	run := func() {
+		for range 60 {
+			w.Frame(time.Second / 60)
+		}
+	}
+	run()
+	for i, col := range tableColumns {
+		s.Table = settings.Table{Hidden: []string{col.id}}
+		_ = c.Update("d", s)
+		run()
+		if v.table.shows(i) {
+			t.Errorf("%s still shows", col.id)
+		}
+		s.Table = settings.Table{}
+		_ = c.Update("d", s)
+		run()
+		if v.table.xs[i][1] < col.width-1 {
+			t.Errorf("%s is %v wide again, not %v", col.id, v.table.xs[i][1], col.width)
+		}
+	}
 }

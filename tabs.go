@@ -372,6 +372,7 @@ func (a *app) dropDialogs() {
 	}
 	clear(a.dialogs)
 	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
+	a.endEdit()
 }
 
 // dialogsClosed forgets the dialogs that closed with window c. An unanswered
@@ -389,6 +390,8 @@ func (a *app) dialogsClosed(c gunim.Client) {
 			a.asked = AskState{}
 		case a.importing.ID != 0 && id == importID(a.importing.ID):
 			a.importing = ImportState{}
+		case a.editing.ID != 0 && id == siteID(a.editing.ID):
+			a.endEdit()
 		}
 	}
 	if a.hasWindow() {
@@ -409,5 +412,6 @@ func (a *app) newWindow(win int, o gunim.WindowOptions) (*gunim.Window, error) {
 	registerAdd(w)
 	registerAsk(w)
 	registerImport(w)
+	registerSite(w)
 	return w, nil
 }
