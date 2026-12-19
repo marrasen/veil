@@ -47,7 +47,7 @@ type setupView struct {
 }
 
 func registerSetup(w *gunim.Window) {
-	gunim.RegisterView(w, "setup", buildSetup, (*setupView).show)
+	registerScreen(w, "setup", depthSetup, buildSetup, (*setupView).show)
 }
 
 func buildSetup(s SetupState) *setupView {
@@ -186,6 +186,7 @@ func (v *setupView) buildMullvad() gunim.Node {
 
 	v.notice = widget.NewLabel("")
 	v.notice.Color, v.notice.LineHeight = warnInk, 20
+	v.notice.Fades = true
 	v.swap = widget.NewLink("")
 	v.swap.OnClick = func(*gunim.UI) gunim.Intent { return UseFile{On: !v.useFile} }
 
@@ -246,7 +247,7 @@ func (v *setupView) buildConnect() gunim.Node {
 	back.Ghost = true
 	v.connect = primary("Connect", icon.Lock, StartConnect{})
 	v.lockSays = widget.NewLabel("")
-	v.lockSays.LineHeight = 20
+	v.lockSays.LineHeight, v.lockSays.Fades = 20, true
 	v.lock = plain("", nil, AskSecret{Kind: askSetPIN})
 	lockRow := widget.Row(widget.NewIcon(icon.LockKeyhole, ""), v.lockSays, v.lock).Grow(v.lockSays, 1)
 	lockRow.Cross = widget.CrossCenter

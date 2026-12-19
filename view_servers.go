@@ -19,7 +19,7 @@ type serversView struct {
 }
 
 func registerServers(w *gunim.Window) {
-	gunim.RegisterView(w, "servers", buildServers, (*serversView).show)
+	registerScreen(w, "servers", depthPage, buildServers, (*serversView).show)
 }
 
 func buildServers(ServersState) *serversView {

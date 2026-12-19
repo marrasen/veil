@@ -23,6 +23,7 @@ type searchView struct {
 	favorites *widget.MenuButton
 	kept      []string
 	answers   *widget.Label
+	busy      *widget.Fold
 	says      *widget.Label
 	empty     *widget.Label
 	emptyFold *widget.Fold
@@ -74,11 +75,16 @@ func buildSearch(SearchState) *searchView {
 
 	v.answers = widget.NewLabel("")
 	v.answers.Size, v.answers.Color, v.answers.LineHeight = smallText, faintInk, 18
+	v.answers.Fades = true
+	bar := widget.NewProgressBar()
+	bar.Indeterminate = true
+	v.busy = widget.NewFold(bar, false)
 	v.says = widget.NewLabel("")
 	v.says.Size, v.says.Color, v.says.Fades = smallText, warnInk, true
 
 	v.empty = widget.NewLabel("")
 	v.empty.Color, v.empty.Align, v.empty.LineHeight = faintInk, 1, 20
+	v.empty.Fades = true
 	v.emptyFold = widget.NewFold(widget.NewPad(v.empty), true)
 	get := primary("Import sites from a file…", icon.FileInput, ImportSites{})
 	left, right := widget.NewSpacer(), widget.NewSpacer()
@@ -91,8 +97,8 @@ func buildSearch(SearchState) *searchView {
 	col.Cross, col.PartGaps = widget.CrossStretch, true
 	scroll := widget.NewScroll(col)
 
-	body := widget.Column(head, row, v.answers, v.says, scroll).Grow(scroll, 1)
-	body.Cross = widget.CrossStretch
+	body := widget.Column(head, row, v.busy, v.answers, v.says, scroll).Grow(scroll, 1)
+	body.Cross, body.PartGaps = widget.CrossStretch, true
 	pad := widget.NewPad(body)
 	v.Flex = widget.Column(pad).Grow(pad, 1)
 	v.Flex.Cross = widget.CrossStretch
@@ -146,19 +152,24 @@ func (v *searchView) show(s SearchState, u *gunim.UI) {
 		v.says.Text = s.Notice
 	}
 
-	v.empty.Text = ""
+	v.busy.SetOpen(s.Running, u)
+	empty := ""
 	switch {
 	case !s.HasSites:
-		v.empty.Text = "Veil comes with no search sites. Import a file of them, such as one a friend shared from their Veil."
+		empty = "Veil comes with no search sites. Import a file of them, such as one a friend shared from their Veil."
 	case len(s.Titles) > 0 || s.Says != "":
 	case s.Running:
-		v.empty.Text = "Searching through the VPN…"
+		empty = "Searching through the VPN…"
 	case len(s.Answers) > 0:
-		v.empty.Text = "Nothing found for “" + s.Words + "”."
+		empty = "Nothing found for “" + s.Words + "”."
 	default:
-		v.empty.Text = "Veil asks your search sites through the VPN. It keeps no list of what you search for, only the searches you star."
+		empty = "Veil asks your search sites through the VPN. It keeps no list of what you search for, only the searches you star."
 	}
-	v.emptyFold.SetOpen(v.empty.Text != "", u)
+	if empty != "" {
+		// Otherwise the words stay while the fold shuts over them.
+		v.empty.Text = empty
+	}
+	v.emptyFold.SetOpen(empty != "", u)
 	v.get.SetOpen(!s.HasSites, u)
 
 	var main, episodes, others []SearchTitle
@@ -245,7 +256,7 @@ type titleCard struct {
 func newTitleCard(t SearchTitle) *titleCard {
 	c := &titleCard{label: widget.NewLabel(""), why: widget.NewLabel(""), lines: newTitleList(), rest: newTitleList(), more: widget.NewLink("")}
 	c.label.MaxLines, c.label.Size = 2, widget.HeadingSize
-	c.why.Size, c.why.Color = smallText, faintInk
+	c.why.Size, c.why.Color, c.why.Fades = smallText, faintInk, true
 	c.whyIn = widget.NewFold(c.why, false)
 	c.more.Size = smallText
 	c.fold = widget.NewFold(c.rest, false)
@@ -265,7 +276,6 @@ func newTitleCard(t SearchTitle) *titleCard {
 
 func (c *titleCard) set(t SearchTitle, u *gunim.UI) {
 	c.label.Text = t.Label
-	c.why.Text = t.Why
 	if t.Why != "" {
 		c.why.Text = strings.ToUpper(t.Why[:1]) + t.Why[1:] + "."
 	}
@@ -306,6 +316,7 @@ func newCopyLine(c SearchCopy) *copyLine {
 	l.head.Features, l.head.MaxLines = "tnum", 1
 	l.detail.Size, l.detail.Color, l.detail.MaxLines = smallText, faintInk, 2
 	l.name.Size, l.name.MaxLines = smallText, 3
+	l.head.Fades, l.detail.Fades = true, true
 	top := widget.Row(l.head, l.tag)
 	top.Cross, top.PartGaps = widget.CrossCenter, true
 	words := widget.Column(top, l.name, l.detail)

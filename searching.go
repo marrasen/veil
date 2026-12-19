@@ -157,8 +157,8 @@ func init() {
 }
 
 func registerSearch(w *gunim.Window) {
-	gunim.RegisterView(w, "search", buildSearch, (*searchView).show)
-	gunim.RegisterView(w, "sites", buildSites, (*sitesView).show)
+	registerScreen(w, "search", depthPage, buildSearch, (*searchView).show)
+	registerScreen(w, "sites", depthSubpage, buildSites, (*sitesView).show)
 	gunim.RegisterView(w, "import", buildImport, nil)
 }
 

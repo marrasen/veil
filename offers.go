@@ -246,8 +246,10 @@ func buildAdd(s AddState) *widget.Dialog {
 	v.radio = widget.NewRadioGroup()
 	v.staging = widget.NewLabel("")
 	v.staging.Size, v.staging.Color, v.staging.LineHeight = smallText, faintInk, 18
+	v.staging.Fades = true
 	v.waits = widget.NewLabel("")
 	v.waits.Size, v.waits.Color, v.waits.LineHeight = smallText, warnInk, 18
+	v.waits.Fades = true
 	body := widget.Column(detail, to, v.radio, v.staging, v.waits)
 	body.Cross = widget.CrossStretch
 	d.Body = &addBody{Flex: body, radio: v.radio}

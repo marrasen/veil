@@ -64,7 +64,7 @@ func init() {
 }
 
 func registerDetails(w *gunim.Window) {
-	gunim.RegisterView(w, "details", buildDetails, (*detailsView).show)
+	registerScreen(w, "details", depthPage, buildDetails, (*detailsView).show)
 }
 
 func (a *app) detailsState() DetailsState {
@@ -97,6 +97,8 @@ type detailsView struct {
 	files   []engine.File
 	samples int
 	paused  bool
+	// says is the kind of words the status says.
+	says string
 	// path is the download's file or folder, and dir where it goes.
 	path, dir string
 }
@@ -117,6 +119,7 @@ func buildDetails(s DetailsState) *detailsView {
 
 	v.name = widget.NewLabel("")
 	v.name.Size, v.name.MaxLines = widget.HeadingSize, 2
+	title := newFlyingTitle(s.Hash, v.name)
 	v.status = widget.NewLabel("")
 	v.status.Size, v.status.Color, v.status.Features = smallText, faintInk, "tnum"
 	folder := widget.NewIcon(icon.FolderOpen, "")
@@ -162,7 +165,7 @@ func buildDetails(s DetailsState) *detailsView {
 	filesCol := captioned("Files", v.table)
 	filesCol.Grow(v.table, 1)
 
-	col := widget.Column(head, v.name, v.status, whereRow, graphs, filesCol).Grow(filesCol, 1)
+	col := widget.Column(head, title, v.status, whereRow, graphs, filesCol).Grow(filesCol, 1)
 	col.Cross = widget.CrossStretch
 	pad := widget.NewPad(col)
 	v.Flex = widget.Column(pad).Grow(pad, 1)
@@ -191,6 +194,8 @@ func (v *detailsView) show(s DetailsState, u *gunim.UI) {
 	} else {
 		v.name.Text = t.Name
 		v.status.Text = describe(t)
+		v.status.Fades = v.says != describeKind(t)
+		v.says = describeKind(t)
 		if t.Held {
 			v.status.Color = badInk
 		}

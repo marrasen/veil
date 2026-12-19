@@ -32,7 +32,7 @@ func registerBrowser(w *gunim.Window) {
 	gunim.RegisterType[BrowserState]("veil.browser")
 	gunim.RegisterType[OpenBrowserSetup]("veil.openbrowser")
 	gunim.RegisterType[CloseBrowserSetup]("veil.closebrowser")
-	gunim.RegisterView(w, "browser", buildBrowser, (*browserView).show)
+	registerScreen(w, "browser", depthPage, buildBrowser, (*browserView).show)
 }
 
 type (
@@ -211,7 +211,7 @@ func ago(d time.Duration) string {
 // checkRow is one check: an icon that says how it stands, and words.
 type checkRow struct {
 	*widget.Flex
-	icon  *widget.Icon
+	icon  *swapIcon
 	text  *widget.Label
 	state checkState
 }
@@ -226,7 +226,7 @@ const (
 )
 
 func newCheck() *checkRow {
-	r := &checkRow{icon: widget.NewIcon(icon.CircleDashed, ""), text: widget.NewLabel(""), state: -1}
+	r := &checkRow{icon: newSwapIcon(icon.CircleDashed, faintInk), text: widget.NewLabel(""), state: -1}
 	r.text.Fades = true
 	r.text.LineHeight = 20
 	r.Flex = widget.Row(r.icon, r.text).Grow(r.text, 1)
@@ -240,20 +240,20 @@ func (r *checkRow) set(s checkState, text string, u *gunim.UI) {
 		return
 	}
 	r.state = s
-	r.icon.Spin = false
 	switch s {
 	case checkWait:
-		r.icon.Icon, r.icon.Color = icon.CircleDashed, faintInk
+		r.icon.set(icon.CircleDashed, faintInk)
 		r.text.Color = faintInk
 	case checkBusy:
-		r.icon.Icon, r.icon.Color, r.icon.Spin = icon.LoaderCircle, faintInk, true
+		r.icon.set(icon.LoaderCircle, faintInk)
+		r.icon.cur.Spin = true
 		r.text.Color = widget.Ink
 	case checkGood:
-		r.icon.Icon, r.icon.Color = icon.CircleCheck, goodInk
+		r.icon.set(icon.CircleCheck, goodInk)
 		r.text.Color = widget.Ink
-		r.icon.DrawOn(500 * time.Millisecond)
+		r.icon.cur.DrawOn(500 * time.Millisecond)
 	case checkBad:
-		r.icon.Icon, r.icon.Color = icon.TriangleAlert, badInk
+		r.icon.set(icon.TriangleAlert, badInk)
 		r.text.Color = widget.Ink
 	}
 }

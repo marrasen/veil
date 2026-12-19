@@ -93,7 +93,7 @@ func init() {
 }
 
 func registerLock(w *gunim.Window) {
-	gunim.RegisterView(w, "lock", buildLock, (*lockView).show)
+	registerScreen(w, "lock", depthLock, buildLock, (*lockView).show)
 	gunim.RegisterView(w, "ask", buildAsk, nil)
 }
 
@@ -480,7 +480,7 @@ func buildLock(LockState) *lockView {
 	head := widget.Row(lock, title)
 	head.Cross = widget.CrossCenter
 	v.says = widget.NewLabel("")
-	v.says.Color, v.says.LineHeight = faintInk, 20
+	v.says.Color, v.says.LineHeight, v.says.Fades = faintInk, 20, true
 	v.pin = widget.NewTextField()
 	v.pin.Placeholder = "PIN or password"
 	v.pin.Icon = icon.KeyRound

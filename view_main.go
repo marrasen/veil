@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
@@ -72,7 +73,7 @@ func (v *mainView) checkClipboard(u *gunim.UI) {
 }
 
 func registerMain(w *gunim.Window) {
-	gunim.RegisterView(w, "main", buildMain, (*mainView).show)
+	registerScreen(w, "main", depthMain, buildMain, (*mainView).show)
 	gunim.RegisterView(w, "remove", buildRemove, nil)
 }
 
@@ -326,24 +327,25 @@ func stagingHint(path string) string {
 // torrent network stand.
 type statusBar struct {
 	*widget.Pad
-	proxyIcon   *widget.Icon
+	proxyIcon   *swapIcon
 	proxy       *widget.Link
 	proxyStats  *widget.Label
 	proxyTip    *widget.Tooltip
-	torrentIcon *widget.Icon
+	torrentIcon *swapIcon
 	torrents    *widget.Label
 	torStats    *widget.Label
 	torTip      *widget.Tooltip
+	says        string
 }
 
 func newStatusBar() *statusBar {
 	b := &statusBar{}
-	b.proxyIcon = widget.NewIcon(icon.Globe, "")
+	b.proxyIcon = newSwapIcon(icon.Globe, faintInk)
 	b.proxy = widget.NewLink("")
 	b.proxy.Size = smallText
 	b.proxy.OnClick = widget.Sends(OpenBrowserSetup{})
 	b.proxyStats = statusLabel()
-	b.torrentIcon = widget.NewIcon(icon.Share2, "")
+	b.torrentIcon = newSwapIcon(icon.Share2, faintInk)
 	b.torrents = widget.NewLabel("Torrents")
 	b.torrents.Size, b.torrents.NoWrap = smallText, true
 	b.torStats = statusLabel()
@@ -367,19 +369,23 @@ func statusLabel() *widget.Label {
 }
 
 func (b *statusBar) show(n NetState, vpn Phase) {
+	// New words fade in. The figures in them change every second, and don't.
+	says := fmt.Sprint(n.Proxy == "", n.Torrents, vpn)
+	b.proxyStats.Fades, b.torStats.Fades = says != b.says, says != b.says
+	b.says = says
 	switch {
 	case n.Proxy == "":
-		b.proxyIcon.Color = badInk
+		b.proxyIcon.set(icon.Globe, badInk)
 		b.proxy.Text = "SOCKS5 off"
 		b.proxyStats.Text = fmt.Sprintf("port %d is taken by another program", n.ProxyPort)
 		b.proxyTip.Text = "The browser proxy couldn't start. Close the program using the port, then restart Veil."
 	case vpn != PhaseDone:
-		b.proxyIcon.Color = warnInk
+		b.proxyIcon.set(icon.Globe, warnInk)
 		b.proxy.Text = "SOCKS5 " + n.Proxy
 		b.proxyStats.Text = "refuses connections until the VPN is on"
 		b.proxyTip.Text = "While the VPN is off, a browser set to use Veil can't reach anything. Nothing goes out directly."
 	default:
-		b.proxyIcon.Color = goodInk
+		b.proxyIcon.set(icon.Globe, goodInk)
 		b.proxy.Text = "SOCKS5 " + n.Proxy
 		b.proxyStats.Text = fmt.Sprintf("%d open · ↓ %s ↑ %s", n.ProxyOpen, rate(n.ProxyDown), rate(n.ProxyUp))
 		b.proxyTip.Text = fmt.Sprintf("%s open through the VPN. Since Veil started: %s, %d refused, %s carried.",
@@ -387,18 +393,19 @@ func (b *statusBar) show(n NetState, vpn Phase) {
 	}
 	switch {
 	case !n.Torrents && vpn == PhaseWorking:
-		b.torrentIcon.Color = warnInk
+		b.torrentIcon.set(icon.Share2, warnInk)
 		b.torStats.Text = "waiting for the VPN"
 		b.torTip.Text = "The torrent engine starts once the VPN connects."
 	case !n.Torrents:
-		b.torrentIcon.Color = badInk
+		b.torrentIcon.set(icon.Share2, badInk)
 		b.torStats.Text = "offline until the VPN is on"
 		b.torTip.Text = "The torrent engine runs only through the VPN. Nothing is sent while it is off."
 	default:
-		b.torrentIcon.Color = goodInk
+		ink := goodInk
 		if n.DHTNodes == 0 && n.Peers == 0 {
-			b.torrentIcon.Color = warnInk
+			ink = warnInk
 		}
+		b.torrentIcon.set(icon.Share2, ink)
 		b.torStats.Text = fmt.Sprintf("%s · %s · ↓ %s ↑ %s",
 			plural(n.DHTNodes, "DHT node", "DHT nodes"), plural(n.Peers, "peer", "peers"), rate(n.Down), rate(n.Up))
 		b.torTip.Text = fmt.Sprintf("Since the VPN connected: %s downloaded, %s uploaded. %s being tried.",
@@ -411,6 +418,10 @@ type torrentRow struct {
 	*widget.Card
 	name   *widget.Label
 	stats  *widget.Label
+	says   string
+	tick   *widget.Icon
+	tickF  *widget.Fold
+	done   bool
 	bar    *widget.ProgressBar
 	pause  *widget.IconButton
 	paused bool
@@ -430,8 +441,12 @@ func newTorrentRow(t engine.Status) *torrentRow {
 	remove.OnClick = func(*gunim.UI) gunim.Intent { return AskRemove{Hash: t.Hash, Name: r.name.Text} }
 	r.pause = widget.NewIconButton(icon.Pause, "Pause")
 	r.pause.OnClick = func(*gunim.UI) gunim.Intent { return PauseTorrent{Hash: t.Hash, On: !r.paused} }
-	top := widget.Row(r.name, r.pause, reveal, remove).Grow(r.name, 1)
-	top.Cross = widget.CrossCenter
+	r.tick = widget.NewIcon(icon.CircleCheck, "Complete")
+	r.tick.Color = goodInk
+	r.tickF = hFold(r.tick, false)
+	title := newFlyingTitle(t.Hash, r.name)
+	top := widget.Row(r.tickF, title, r.pause, reveal, remove).Grow(title, 1)
+	top.Cross, top.PartGaps = widget.CrossCenter, true
 	col := widget.Column(top, r.bar, r.stats)
 	col.Cross = widget.CrossStretch
 	r.Card = widget.NewCard(col)
@@ -445,6 +460,14 @@ func (r *torrentRow) set(t engine.Status, u *gunim.UI) {
 	r.bar.Indeterminate = !t.HaveInfo && !t.Paused
 	r.bar.SetValue(float32(t.Progress()), u)
 	r.stats.Text = describe(t)
+	// New words fade in. The figures in them change every second, and don't.
+	r.stats.Fades = r.says != describeKind(t)
+	r.says = describeKind(t)
+	if t.Completed && !r.done && u != nil {
+		r.tick.DrawOn(500 * time.Millisecond)
+	}
+	r.done = t.Completed
+	r.tickF.SetOpen(t.Completed && !t.Held, u)
 	r.stats.Color = faintInk
 	if t.Problem != "" || t.Held {
 		r.stats.Color = badInk
@@ -458,6 +481,11 @@ func (r *torrentRow) set(t engine.Status, u *gunim.UI) {
 		r.pause.Tooltip = "Download it anyway"
 	}
 	r.pause.Disabled = t.Moving
+}
+
+// describeKind tells apart the kinds of words describe gives.
+func describeKind(t engine.Status) string {
+	return fmt.Sprint(t.Problem, t.Held, t.Moving, t.Paused, t.HaveInfo, t.Completed)
 }
 
 func describe(t engine.Status) string {
