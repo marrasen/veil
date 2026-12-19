@@ -49,6 +49,8 @@ type (
 		ID   int
 		Name string
 		Open int
+		// Music says its notes search for music.
+		Music bool
 	}
 
 	// NoteDialog is what the dialog about a list or a note shows.
@@ -59,6 +61,7 @@ type (
 		// Count the notes it holds and Taken the other lists' names.
 		List  int
 		Name  string
+		Music bool
 		Count int
 		Taken []string
 		Note  settings.Note
@@ -96,6 +99,7 @@ type (
 	NoteAnswer struct {
 		ID           int
 		Name         string
+		Music        bool
 		Text, Search string
 		List         int
 	}
@@ -149,7 +153,7 @@ func (a *app) openNotes() int {
 func (a *app) noteTabs() []NoteTab {
 	var out []NoteTab
 	for _, l := range a.s.Notes {
-		out = append(out, NoteTab{ID: l.ID, Name: l.Name, Open: l.Open()})
+		out = append(out, NoteTab{ID: l.ID, Name: l.Name, Open: l.Open(), Music: l.Music})
 	}
 	return out
 }
@@ -220,7 +224,7 @@ func (a *app) handleNotes(in gunim.Intent) bool {
 		}
 	case SearchNote:
 		if i, j := a.noteAt(in.Note); i >= 0 {
-			a.searchFor(a.s.Notes[i].Notes[j].Words())
+			a.searchFor(a.s.Notes[i].Notes[j].Words(), a.s.Notes[i].Music)
 		}
 	case AskNote:
 		a.askNote(in)
@@ -265,17 +269,17 @@ func noteWords(text, words string) string {
 
 // searchFor searches for words in a tab: the one that has them already, or
 // a new one.
-func (a *app) searchFor(words string) {
+func (a *app) searchFor(words string, music bool) {
 	words = tidyWords(words)
 	for id, f := range a.finds {
-		if strings.EqualFold(f.words, words) {
+		if strings.EqualFold(f.words, words) && f.music == music {
 			a.openTab(id)
-			a.startSearch(id, f.words)
+			a.startSearch(id, f.words, music)
 			return
 		}
 	}
 	a.openSearch()
-	a.startSearch(a.lastTab, words)
+	a.startSearch(a.lastTab, words, music)
 }
 
 // askNote opens a dialog about a list or a note.
@@ -306,7 +310,7 @@ func (a *app) askNote(in AskNote) {
 	}
 	for k, l := range a.s.Notes {
 		if k == i {
-			d.Name, d.Count = l.Name, len(l.Notes)
+			d.Name, d.Music, d.Count = l.Name, l.Music, len(l.Notes)
 		} else {
 			d.Taken = append(d.Taken, l.Name)
 		}
@@ -329,9 +333,9 @@ func (a *app) noteAnswered(d NoteDialog, in NoteAnswer) {
 		a.changeNotes(func() {
 			if d.Kind == noteNewList {
 				a.noteList = a.s.NextNoteID()
-				a.s.Notes = append(a.s.Notes, settings.NoteList{ID: a.noteList, Name: name})
+				a.s.Notes = append(a.s.Notes, settings.NoteList{ID: a.noteList, Name: name, Music: in.Music})
 			} else if i >= 0 {
-				a.s.Notes[i].Name = name
+				a.s.Notes[i].Name, a.s.Notes[i].Music = name, in.Music
 			}
 		})
 	case noteDeleteList:

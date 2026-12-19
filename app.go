@@ -133,7 +133,9 @@ type app struct {
 	// the VPN's HTTP client they use, or nil while the VPN is off.
 	finds   map[string]*finder
 	findSeq int
-	web     *http.Client
+	// musicLast says the last search was for music: a new one starts so.
+	musicLast bool
+	web       *http.Client
 	// devOpened says the details were opened for a screenshot.
 	devOpened bool
 	// importing is the open dialog that asks about search sites in a

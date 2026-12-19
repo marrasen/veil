@@ -254,7 +254,11 @@ func cleanName(s string) string {
 // Merge makes one list of what the sites answered, the most seeders first.
 // A torrent several list shows once: the one with the most seeders gives the
 // name and the figures.
-func Merge(lists ...[]Hit) []Hit {
+func Merge(lists ...[]Hit) []Hit { return MergePreferring(nil, lists...) }
+
+// MergePreferring is Merge, but the torrents whose names prefer takes to
+// come before all others, so that those don't fill the list.
+func MergePreferring(prefer func(name string) bool, lists ...[]Hit) []Hit {
 	var out []Hit
 	where := map[string]int{}
 	for _, l := range lists {
@@ -284,8 +288,16 @@ func Merge(lists ...[]Hit) []Hit {
 			}
 		}
 	}
+	last := map[string]int{}
+	if prefer != nil && len(out) > MaxHits {
+		for _, h := range out {
+			if !prefer(h.Name) {
+				last[h.Hash] = 1
+			}
+		}
+	}
 	slices.SortStableFunc(out, func(a, b Hit) int {
-		return cmp.Or(cmp.Compare(b.Seeders, a.Seeders), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Hash, b.Hash))
+		return cmp.Or(cmp.Compare(last[a.Hash], last[b.Hash]), cmp.Compare(b.Seeders, a.Seeders), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Hash, b.Hash))
 	})
 	return out[:min(len(out), MaxHits)]
 }

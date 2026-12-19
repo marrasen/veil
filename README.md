@@ -66,9 +66,14 @@ on top; see *Lock* below.
   them. Results are grouped by film, season or episode. **Best** is the copy most
   people would want: 1080p with enough seeders and a good picture, or 4K with *Recommend 4K
   copies first* on. **Download** opens the same dialog as any other download.
-  The star keeps a search under the bookmark button beside it. Locking Veil closes the searches. Veil keeps no other record of what you search for.
+  **Video** and **Music** under the search field pick what to look for.
+- **Searching for music**: results are grouped by artist and album, with singles, discographies, and concerts and
+  music videos in groups of their own. **Best** is FLAC (which keeps all of the CD's sound) at the CD's own quality when at least 5 people share it, then 24-bit FLAC,
+  then MP3 320 and formats as good. Recordings from vinyl come after others of the same format. *Smaller file* offers an MP3 beside it. *Recommend MP3 before FLAC*, under
+  *Settings → Search sites…*, turns the order round. Veil goes by the names only, so a copy named badly can end up under *Other results*.
+- **Favorite searches**: the star keeps a search under the bookmark button beside it. Locking Veil closes the searches. Veil keeps no other record of what you search for.
 - **Notes**: the list button beside **Search**, or *File → Notes*, opens lists of what you want to look for
-  later, such as a film that isn't out yet. Make a list for each kind, such as Films or Music. Type a note and press Enter; give it
+  later, such as a film that isn't out yet. Make a list for each kind, such as Films or Music, and say whether it searches for video or music. Type a note and press Enter; give it
   search words of its own if the note isn't what to search for. The magnifying glass on a note searches for it in a
   new tab. Tick a note when you're done with it. **Hide ticked** shows only the rest, and a line under the list brings the ticked ones back. The pencil
   changes a note or moves it to another list, the bin deletes it at once, and the **…** button renames or deletes
@@ -77,7 +82,7 @@ on top; see *Lock* below.
   the address of a search. Press **Try it**: Veil asks the site through the VPN, works out
   where in the answer the torrents are, and shows some it found. It works with sites that answer with
   JSON, which is data for programs (often called an API), not with those that only have web pages.
-  Where Veil can't tell, it lists what the answer holds so you can fill in the rest. The pencil changes a site later.
+  *Use it for* keeps a site to films and shows, or to music. Where Veil can't tell, it lists what the answer holds so you can fill in the rest. The pencil changes a site later.
   If the address has a personal key in it, a file you share with friends has it too.
 - **Sharing search sites**: *Settings → Search sites… → Share with a friend…* writes your
   sites, and nothing else, to a `.veilsearch` file for a friend's Veil. You can give

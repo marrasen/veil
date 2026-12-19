@@ -38,6 +38,10 @@ const shareExt = ".veilsearch"
 // finder is a tab's search under way, or the last one.
 type finder struct {
 	words string
+	// music has it look for music, not video, and asked are the names of
+	// the sites it asks.
+	music bool
+	asked []string
 	// gen tells the answers of this search from a replaced one's, and
 	// stop ends it.
 	gen     int
@@ -67,8 +71,10 @@ type SiteAnswer struct {
 type (
 	SearchState struct {
 		// Tab is the tab it is in.
-		Tab     string
-		Words   string
+		Tab   string
+		Words string
+		// Music says it looks for music, not video.
+		Music   bool
 		Running bool
 		// Says is why nothing was searched, or "".
 		Says     string
@@ -104,8 +110,9 @@ type (
 	}
 
 	SitesState struct {
-		Sites    []search.Source
-		Prefer4K bool
+		Sites     []search.Source
+		Prefer4K  bool
+		PreferMP3 bool
 	}
 
 	// ImportState is what the import dialog shows.
@@ -119,8 +126,16 @@ type (
 
 // Intents of the search pages.
 type (
-	OpenSearch     struct{}
-	StartSearch    struct{ Tab, Words string }
+	OpenSearch  struct{}
+	StartSearch struct {
+		Tab, Words string
+		Music      bool
+	}
+	// SearchKind has a tab look for music, or for video.
+	SearchKind struct {
+		Tab   string
+		Music bool
+	}
 	FavoriteSearch struct {
 		Words string
 		On    bool
@@ -133,6 +148,7 @@ type (
 	}
 	RemoveSite   struct{ Name string }
 	Prefer4K     struct{ On bool }
+	PreferMP3    struct{ On bool }
 	ImportSites  struct{}
 	ImportAccept struct{ ID int }
 	ImportCancel struct{ ID int }
@@ -150,6 +166,8 @@ func init() {
 	gunim.RegisterType[SwitchSite]("veil.switchsite")
 	gunim.RegisterType[RemoveSite]("veil.removesite")
 	gunim.RegisterType[Prefer4K]("veil.prefer4k")
+	gunim.RegisterType[PreferMP3]("veil.prefermp3")
+	gunim.RegisterType[SearchKind]("veil.searchkind")
 	gunim.RegisterType[ImportSites]("veil.importsites")
 	gunim.RegisterType[ImportAccept]("veil.importaccept")
 	gunim.RegisterType[ImportCancel]("veil.importcancel")
@@ -174,7 +192,14 @@ func (a *app) handleSearch(in gunim.Intent) bool {
 		}, func(a *app, paths []string) { a.importSites(paths[0]) })
 		return true
 	case StartSearch:
-		a.startSearch(in.Tab, in.Words)
+		a.startSearch(in.Tab, in.Words, in.Music)
+	case SearchKind:
+		a.musicLast = in.Music
+		if f := a.finds[in.Tab]; f != nil && f.words != "" {
+			a.startSearch(in.Tab, f.words, in.Music)
+		} else if f != nil {
+			f.music, f.state = in.Music, nil
+		}
 	case FavoriteSearch:
 		a.favorite(tidyWords(in.Words), in.On)
 	case GetHit:
@@ -213,10 +238,10 @@ func (a *app) handleSearch(in gunim.Intent) bool {
 		}
 	case Prefer4K:
 		a.s.Prefer4K = in.On
-		a.save()
-		for _, f := range a.finds {
-			f.rank(in.On)
-		}
+		a.tasteChanged()
+	case PreferMP3:
+		a.s.PreferMP3 = in.On
+		a.tasteChanged()
 	case ImportAccept:
 		if a.importing.ID == in.ID && in.ID != 0 {
 			n := len(a.importing.Sites)
@@ -256,8 +281,21 @@ func (a *app) openSearch() {
 func (a *app) newSearch() string {
 	a.findSeq++
 	id := fmt.Sprintf("%s%d", searchPrefix, a.findSeq)
-	a.finds[id] = &finder{gen: a.findSeq}
+	a.finds[id] = &finder{gen: a.findSeq, music: a.musicLast}
 	return id
+}
+
+// tasteChanged saves what the user would rather have, and picks the best
+// copies anew.
+func (a *app) tasteChanged() {
+	a.save()
+	for _, f := range a.finds {
+		f.rank(a.taste())
+	}
+}
+
+func (a *app) taste() ranking.Options {
+	return ranking.Options{Prefer4K: a.s.Prefer4K, PreferMP3: a.s.PreferMP3}
 }
 
 // sitesChanged saves the sites. The next search asks them anew, whatever
@@ -299,30 +337,50 @@ func (a *app) favorite(words string, on bool) {
 	a.save()
 }
 
-// startSearch asks every site that is on for words, in a tab.
-func (a *app) startSearch(tab, words string) {
+// startSearch asks every site that is on for words, in a tab: for music, or
+// for films and shows.
+func (a *app) startSearch(tab, words string, music bool) {
 	words = tidyWords(words)
 	f := a.finds[tab]
 	if words == "" || f == nil {
 		return
 	}
-	a.notice = ""
-	if words == f.words && f.says == "" && (f.running > 0 || time.Since(f.done) < sameSearch) {
+	a.notice, a.musicLast = "", music
+	var sites []search.Source
+	var asked []string
+	on := 0
+	for _, s := range a.s.Sites {
+		if s.Off {
+			continue
+		}
+		on++
+		if s.Suits(music) {
+			sites = append(sites, s)
+			asked = append(asked, s.Name)
+		}
+	}
+	if words == f.words && f.says == "" && (f.running > 0 || time.Since(f.done) < sameSearch) &&
+		(music == f.music || slices.Equal(asked, f.asked)) {
+		if music != f.music {
+			// The same answers, read the other way.
+			f.music = music
+			f.rank(a.taste())
+		}
 		return
 	}
 	f.end("")
 	a.findSeq++
-	f = &finder{words: words, gen: a.findSeq}
+	f = &finder{words: words, music: music, asked: asked, gen: a.findSeq}
 	a.finds[tab] = f
-	var sites []search.Source
-	for _, s := range a.s.Sites {
-		if !s.Off {
-			sites = append(sites, s)
-		}
-	}
 	switch {
 	case len(a.s.Sites) == 0:
 		return // the page says how to import some
+	case len(sites) == 0 && on > 0:
+		f.says = "None of the search sites that are on are for films and shows. Change one under Sites, or search for music."
+		if music {
+			f.says = "None of the search sites that are on are for music. Change one under Sites, or add one."
+		}
+		return
 	case len(sites) == 0:
 		f.says = "Every search site is switched off. Switch one on under Sites."
 		return
@@ -361,7 +419,7 @@ func (a *app) startSearch(tab, words string) {
 						f.done = time.Now()
 					}
 				}
-				f.rank(a.s.Prefer4K)
+				f.rank(a.taste())
 				if a.view == "main" {
 					a.send()
 				}
@@ -399,16 +457,27 @@ func (a *app) forgetSearches() {
 }
 
 // rank makes titles of what the sites have answered so far.
-func (f *finder) rank(prefer4K bool) {
+func (f *finder) rank(o ranking.Options) {
 	f.state = nil
-	found := search.Merge(f.lists...)
+	if f.words == "" {
+		return
+	}
+	var prefer func(string) bool
+	if f.music {
+		prefer = ranking.LooksLikeMusic
+	}
+	found := search.MergePreferring(prefer, f.lists...)
 	r := ranking.Search{Query: f.words, Hits: make([]ranking.Hit, len(found))}
 	f.hits = make(map[string]search.Hit, len(found))
 	for i, h := range found {
 		f.hits[h.Hash] = h
 		r.Hits[i] = ranking.Hit{Hash: h.Hash, Name: h.Name, Size: h.Size, Seeds: h.Seeders}
 	}
-	ranking.Rank(&r, ranking.Options{Prefer4K: prefer4K})
+	if f.music {
+		ranking.RankMusic(&r, o)
+	} else {
+		ranking.Rank(&r, o)
+	}
 	f.ranked = r
 }
 
@@ -428,7 +497,7 @@ func (a *app) setWeb(c *http.Client) {
 
 func (a *app) searchState(tab string) SearchState {
 	f := a.finds[tab]
-	s := SearchState{Tab: tab, Words: f.words, Running: f.running > 0, Says: f.says,
+	s := SearchState{Tab: tab, Words: f.words, Music: f.music, Running: f.running > 0, Says: f.says,
 		Answers: slices.Clone(f.sites), HasSites: len(a.s.Sites) > 0, Favorites: slices.Clone(a.s.Favorites), Seq: f.gen}
 	read := make(map[string]ranking.Hit, len(f.ranked.Hits))
 	for _, h := range f.ranked.Hits {

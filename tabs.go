@@ -37,6 +37,8 @@ type Tab struct {
 	Tone  Phase
 	// Paused and Held are how a download stands, for its tab's icon.
 	Paused, Held, Done bool
+	// Music says a search looks for music.
+	Music bool
 
 	Search  *SearchState
 	Details *DetailsState
@@ -301,7 +303,7 @@ func (a *app) tabStates() []Tab {
 		case tabSites:
 			t.Title = "Search sites"
 			if shown {
-				t.Sites = &SitesState{Sites: slices.Clone(a.s.Sites), Prefer4K: a.s.Prefer4K}
+				t.Sites = &SitesState{Sites: slices.Clone(a.s.Sites), Prefer4K: a.s.Prefer4K, PreferMP3: a.s.PreferMP3}
 			}
 		case tabNotes:
 			t.Title = "Notes"
@@ -317,7 +319,7 @@ func (a *app) tabStates() []Tab {
 			if f == nil {
 				continue
 			}
-			t.Title = f.words
+			t.Title, t.Music = f.words, f.music
 			switch {
 			case f.words == "":
 				t.Title = "New search"

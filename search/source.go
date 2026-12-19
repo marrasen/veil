@@ -28,6 +28,23 @@ type Source struct {
 	Fields  Fields `json:"fields"`
 	// Off leaves the site out of searches.
 	Off bool `json:"off,omitempty"`
+	// For is what the site is asked for: ForVideo, ForMusic, or "" for
+	// both.
+	For string `json:"for,omitempty"`
+}
+
+// What a source can be kept to.
+const (
+	ForVideo = "video"
+	ForMusic = "music"
+)
+
+// Suits says the source is to be asked for music, or for video.
+func (s Source) Suits(music bool) bool {
+	if music {
+		return s.For != ForVideo
+	}
+	return s.For != ForMusic
 }
 
 // Fields names what each torrent in the list holds, as Source.Results does.

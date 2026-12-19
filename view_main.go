@@ -229,6 +229,9 @@ func (v *mainView) face(n *dock.Node) dock.Face {
 		f.Icon = icon.ListTodo
 	case searchPrefix:
 		f.Icon = icon.Search
+		if t.Music {
+			f.Icon = icon.Music
+		}
 	case detailsPrefix:
 		switch {
 		case t.Held:
@@ -321,7 +324,7 @@ func (v *mainView) show(s MainState, u *gunim.UI) {
 	for _, t := range s.Tabs {
 		was := v.tabs[t.ID]
 		looks = looks || was.Title != t.Title || was.Badge != t.Badge || was.Tone != t.Tone ||
-			was.Paused != t.Paused || was.Held != t.Held || was.Done != t.Done
+			was.Paused != t.Paused || was.Held != t.Held || was.Done != t.Done || was.Music != t.Music
 		if t.Search == nil {
 			// Behind another tab, it keeps what it last said.
 			t.Search = was.Search

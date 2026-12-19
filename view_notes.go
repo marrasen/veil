@@ -54,7 +54,7 @@ func newNotes() *notesView {
 	v.hide = widget.NewCheckbox("Hide ticked")
 	v.hide.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return HideTicked{List: v.cur, On: on} }
 	v.more = widget.NewMenuButton("", nil)
-	v.more.Icon, v.more.Tooltip = icon.Ellipsis, "Rename or delete this list"
+	v.more.Icon, v.more.Tooltip = icon.Ellipsis, "Change or delete this list"
 	v.more.OnPick = func(i int, _ *gunim.UI) gunim.Intent {
 		switch i {
 		case 0:
@@ -101,7 +101,7 @@ func (v *notesView) show(s NotesState, u *gunim.UI) {
 	v.hide.SetChecked(s.HideDone, u)
 	if !v.more.IsOpen() {
 		v.more.SetItems([]widget.MenuItem{
-			{Label: "Rename the list…", Icon: icon.Pencil},
+			{Label: "Change the list…", Icon: icon.Pencil},
 			{Label: "Delete " + plural(s.Done, "ticked note", "ticked notes"), Icon: icon.ListX, Disabled: s.Done == 0, Break: true},
 			{Label: "Delete the list…", Icon: icon.Trash2, Danger: true},
 		})
@@ -149,7 +149,10 @@ func (v *notesView) showLists(s NotesState, u *gunim.UI) {
 			v.picks[l.ID] = b
 			u.Insert(v.lists, b)
 		}
-		b.Label, b.Active = l.Name, l.ID == s.List
+		b.Label, b.Active, b.Icon = l.Name, l.ID == s.List, nil
+		if l.Music {
+			b.Icon = icon.Music
+		}
 		if l.Open > 0 {
 			b.Label += fmt.Sprintf(" · %d", l.Open)
 		}
@@ -328,11 +331,17 @@ func buildNote(s NoteDialog) *widget.Dialog {
 	default:
 		title, ok := "New list", "Make the list"
 		if s.Kind == noteRenameList {
-			title, ok = "Rename “"+s.Name+"”", "Rename"
+			title, ok = "Change “"+s.Name+"”", "Save"
 		}
 		d = widget.NewDialog(title)
 		d.Icon = icon.ListTodo
 		name := field("Name", s.Name, "Such as Films or Music")
+		kind := widget.NewSegmented()
+		kind.SetItems(kindItems(), nil)
+		if s.Music {
+			kind.SetSelected(1, nil)
+		}
+		form.Add("Searches for", kind)
 		d.Body = &askBody{Flex: stretched(form), form: form}
 		d.SetButtons(ok, "Cancel")
 		d.Check = func() string {
@@ -346,7 +355,7 @@ func buildNote(s NoteDialog) *widget.Dialog {
 			return ""
 		}
 		d.OnAccept = func(*gunim.UI) gunim.Intent {
-			answer.Name = name.Text()
+			answer.Name, answer.Music = name.Text(), kind.Selected() == 1
 			return answer
 		}
 	}

@@ -88,6 +88,15 @@ func fakeSites(srv *fakevpn.Server, sample *fakevpn.Sample, dir string) (string,
 		add(fmt.Sprintf("The Veil S01E%02d 1080p WEB H264-GRP", e), 2.4, 500-e*31)
 	}
 	add("Veil the novel epub", 0.002, 12)
+	add("The Veils - Harbour Lights (2024) [FLAC]", 0.38, 64)
+	add("The Veils - Harbour Lights (2024) [24Bit-96kHz] FLAC", 1.1, 41)
+	add("The Veils - Harbour Lights (2024) Mp3 320kbps", 0.11, 230)
+	add("The Veils - Harbour Lights (Deluxe Edition) 2024 [Vinyl] [FLAC]", 0.5, 12)
+	add("The_Veils-Night_Ferry-WEB-FLAC-2021-GRP", 0.31, 2)
+	add("The Veils - Night Ferry (2021) [MP3 320]", 0.1, 35)
+	add("The Veils - Last Boat Home - Single (2025) [FLAC]", 0.03, 19)
+	add("The Veils - Discography (2009-2025) [FLAC]", 6.4, 27)
+	add("The Veils Live in Oslo 2023 1080p WEB-DL x264", 4.8, 33)
 	srv.Handle("/search", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		words := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
 		found := []row{}

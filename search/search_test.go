@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -161,4 +162,26 @@ func FuzzRead(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Where there is more than fits, what is preferred comes first, and sites
+// can be kept to one kind.
+func TestMergePreferring(t *testing.T) {
+	var l []Hit
+	for i := range MaxHits + 10 {
+		l = append(l, Hit{Hash: strconv.Itoa(i), Name: "film", Seeders: 1000})
+	}
+	l = append(l, Hit{Hash: "m", Name: "music", Seeders: 1})
+	got := MergePreferring(func(n string) bool { return n == "music" }, l)
+	if len(got) != MaxHits || got[0].Hash != "m" {
+		t.Errorf("%d hits, first %+v", len(got), got[0])
+	}
+	for _, c := range []struct {
+		is           string
+		video, music bool
+	}{{"", true, true}, {ForVideo, true, false}, {ForMusic, false, true}} {
+		if s := (Source{For: c.is}); s.Suits(false) != c.video || s.Suits(true) != c.music {
+			t.Errorf("%q", c.is)
+		}
+	}
 }

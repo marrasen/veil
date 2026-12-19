@@ -217,11 +217,18 @@ type siteDialog struct {
 	says, found          *widget.Label
 	saysF, foundF        *widget.Fold
 	more                 *widget.Section
-	holds                *widget.Label
-	holdsF               *widget.Fold
+	// use is what the site is asked for, one of siteUses.
+	use    *widget.Dropdown
+	holds  *widget.Label
+	holdsF *widget.Fold
 	// fields are the places in the answer, in the order of siteFields.
 	fields []*widget.TextField
 	tries  int
+}
+
+// siteUses are what a site can be asked for.
+var siteUses = []struct{ label, is string }{
+	{"Films, shows and music", ""}, {"Films and shows only", search.ForVideo}, {"Music only", search.ForMusic},
 }
 
 // siteFields are the places in an answer the user can fill in by hand.
@@ -240,7 +247,7 @@ var siteFields = []struct {
 
 // Focusables is what Tab goes through.
 func (v *siteDialog) Focusables() []gunim.Node {
-	out := []gunim.Node{v.name, v.address, v.words, v.try}
+	out := []gunim.Node{v.name, v.address, v.words, v.try, v.use}
 	if v.more.Open() {
 		for _, f := range v.fields {
 			out = append(out, f)
@@ -252,7 +259,7 @@ func (v *siteDialog) Focusables() []gunim.Node {
 // source is the site as the fields say, its address made ready to ask.
 func (v *siteDialog) source() search.Source {
 	s := search.Source{Name: strings.TrimSpace(v.name.Text()),
-		URL: search.TidyAddress(v.address.Text(), strings.TrimSpace(v.words.Text()))}
+		URL: search.TidyAddress(v.address.Text(), strings.TrimSpace(v.words.Text())), For: siteUses[v.use.Selected()].is}
 	for i, f := range siteFields {
 		*f.of(&s) = strings.TrimSpace(v.fields[i].Text())
 	}
@@ -313,8 +320,19 @@ func buildSite(s SiteState) *widget.Dialog {
 	v.address.OnCommit, v.words.OnCommit = onEnter, onEnter
 	tryRow := widget.Row(v.words, v.try).Grow(v.words, 1)
 	tryRow.Cross = widget.CrossCenter
+	var uses []string
+	at := 0
+	for i, x := range siteUses {
+		uses = append(uses, x.label)
+		if x.is == s.Site.For {
+			at = i
+		}
+	}
+	v.use = widget.NewDropdown(widget.Labels(uses...))
+	v.use.Label = "Use it for"
+	v.use.SetSelected(at, nil)
 	form := widget.NewForm()
-	form.Add("Name", v.name).Add("Address", v.address).Add("Try it with", tryRow)
+	form.Add("Name", v.name).Add("Address", v.address).Add("Try it with", tryRow).Add("Use it for", v.use)
 
 	bar := widget.NewProgressBar()
 	bar.Indeterminate = true

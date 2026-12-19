@@ -11,6 +11,8 @@ type NoteList struct {
 	// ID tells the list from every other there is.
 	ID   int    `json:"id"`
 	Name string `json:"name"`
+	// Music has the list's notes search for music, not video.
+	Music bool `json:"music,omitempty"`
 	// HideDone leaves the ticked notes out of the list as it shows.
 	HideDone bool `json:"hide_done,omitempty"`
 	// Notes are the list's notes, the newest first.

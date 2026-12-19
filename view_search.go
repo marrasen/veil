@@ -18,7 +18,9 @@ import (
 // the titles found.
 type searchView struct {
 	*widget.Flex
-	words     *widget.TextField
+	words *widget.TextField
+	// kind picks between films and shows, and music.
+	kind      *widget.Segmented
 	star      *widget.IconButton
 	favorites *widget.MenuButton
 	kept      []string
@@ -30,9 +32,11 @@ type searchView struct {
 	get       *widget.Fold
 	main      *widget.List
 	episodes  *titleGroup
-	others    *titleGroup
-	seq       int
-	shown     bool
+	// singles, collections and concerts are for music.
+	singles, collections, concerts *titleGroup
+	others                         *titleGroup
+	seq                            int
+	shown                          bool
 	// tab is the tab it is in, and cur what it shows.
 	tab string
 	cur *SearchState
@@ -43,7 +47,7 @@ func newSearchView(tab string) *searchView {
 	v.words = widget.NewTextField()
 	v.words.Placeholder = "Search for a film, a show or anything else"
 	v.words.Icon, v.words.Clearable = icon.Search, true
-	v.words.OnCommit = func(text string, _ *gunim.UI) gunim.Intent { return StartSearch{Tab: v.tab, Words: text} }
+	v.words.OnCommit = func(text string, _ *gunim.UI) gunim.Intent { return v.start(text) }
 	v.words.OnChange = func(string, *gunim.UI) gunim.Intent { v.lightStar(); return nil }
 	v.star = widget.NewIconButton(icon.Star, "")
 	v.star.OnClick = func(*gunim.UI) gunim.Intent {
@@ -57,15 +61,24 @@ func newSearchView(tab string) *searchView {
 		}
 		v.words.SetText(v.kept[i], u)
 		v.lightStar()
-		return StartSearch{Tab: v.tab, Words: v.kept[i]}
+		return v.start(v.kept[i])
 	}
 	goBtn := widget.NewButton("Search")
 	goBtn.Kind = widget.ButtonPrimary
-	goBtn.OnClick = func(*gunim.UI) gunim.Intent { return StartSearch{Tab: v.tab, Words: v.words.Text()} }
+	goBtn.OnClick = func(*gunim.UI) gunim.Intent { return v.start(v.words.Text()) }
 	sites := widget.NewIconButton(icon.Globe, "Search sites: add, import, share, switch on and off")
 	sites.OnClick = widget.Sends(OpenSites{})
 	row := widget.Row(v.words, v.star, v.favorites, goBtn, sites).Grow(v.words, 1)
 	row.Cross = widget.CrossCenter
+
+	v.kind = widget.NewSegmented()
+	v.kind.SetItems(kindItems(), nil)
+	v.kind.OnChange = func(i int, _ *gunim.UI) gunim.Intent {
+		if words := v.words.Text(); v.cur != nil && v.cur.Words != "" && tidyWords(words) != "" {
+			return v.start(words)
+		}
+		return SearchKind{Tab: v.tab, Music: i == 1}
+	}
 
 	v.answers = widget.NewLabel("")
 	v.answers.Size, v.answers.Color, v.answers.LineHeight = smallText, faintInk, 18
@@ -87,17 +100,32 @@ func newSearchView(tab string) *searchView {
 
 	v.main = newTitleList()
 	v.episodes = newTitleGroup(tab, "Single episodes")
+	v.singles = newTitleGroup(tab, "Singles")
+	v.collections = newTitleGroup(tab, "Discographies and collections")
+	v.concerts = newTitleGroup(tab, "Concerts and music videos")
 	v.others = newTitleGroup(tab, "Other results")
-	col := widget.Column(v.emptyFold, v.get, v.main, v.episodes, v.others)
+	col := widget.Column(v.emptyFold, v.get, v.main, v.episodes, v.singles, v.collections, v.concerts, v.others)
 	col.Cross, col.PartGaps = widget.CrossStretch, true
 	scroll := widget.NewScroll(col)
 
-	body := widget.Column(row, v.busy, v.answers, v.says, scroll).Grow(scroll, 1)
+	second := widget.Row(v.kind, v.answers).Grow(v.answers, 1)
+	second.Cross = widget.CrossCenter
+	body := widget.Column(row, second, v.busy, v.says, scroll).Grow(scroll, 1)
 	body.Cross, body.PartGaps = widget.CrossStretch, true
 	pad := widget.NewPad(body)
 	v.Flex = widget.Column(pad).Grow(pad, 1)
 	v.Flex.Cross = widget.CrossStretch
 	return v
+}
+
+// start searches for words, of the kind picked.
+func (v *searchView) start(words string) gunim.Intent {
+	return StartSearch{Tab: v.tab, Words: words, Music: v.kind.Selected() == 1}
+}
+
+// kindItems are the kinds of search there are, video first.
+func kindItems() []widget.SegmentedItem {
+	return []widget.SegmentedItem{{Label: "Video", Icon: icon.Film}, {Label: "Music", Icon: icon.Music}}
 }
 
 // lightStar lights the star when the words in the field are a favorite.
@@ -111,17 +139,30 @@ func (v *searchView) lightStar() {
 	}
 }
 
+// groups are the titles tucked away, by fold.
+func (v *searchView) groups() map[string]*titleGroup {
+	return map[string]*titleGroup{ranking.FoldEpisodes: v.episodes, ranking.FoldSingles: v.singles,
+		ranking.FoldCollections: v.collections, ranking.FoldConcerts: v.concerts, ranking.FoldOther: v.others}
+}
+
 func (v *searchView) show(s SearchState, u *gunim.UI) {
 	if s.Seq != v.seq {
 		v.seq = s.Seq
 		v.words.SetText(s.Words, u)
-		v.episodes.fold.SetOpen(false, u)
-		v.others.fold.SetOpen(false, u)
+		for _, g := range v.groups() {
+			g.fold.SetOpen(false, u)
+		}
 	}
 	if !v.shown {
 		v.shown = true
 		u.FocusFirstLaidOut(v.words)
 	}
+	at := 0
+	v.words.Placeholder = "Search for a film, a show or anything else"
+	if s.Music {
+		at, v.words.Placeholder = 1, "Search for an artist, an album or a song"
+	}
+	v.kind.SetSelected(at, u)
 	v.kept = s.Favorites
 	v.lightStar()
 	if !v.favorites.IsOpen() {
@@ -164,20 +205,14 @@ func (v *searchView) show(s SearchState, u *gunim.UI) {
 	v.emptyFold.SetOpen(empty != "", u)
 	v.get.SetOpen(!s.HasSites, u)
 
-	var main, episodes, others []SearchTitle
+	titles := map[string][]SearchTitle{}
 	for _, t := range s.Titles {
-		switch t.Fold {
-		case ranking.FoldEpisodes:
-			episodes = append(episodes, t)
-		case ranking.FoldOther:
-			others = append(others, t)
-		default:
-			main = append(main, t)
-		}
+		titles[t.Fold] = append(titles[t.Fold], t)
 	}
-	syncTitles(v.main, v.tab, main, u)
-	v.episodes.show(episodes, u)
-	v.others.show(others, u)
+	syncTitles(v.main, v.tab, titles[""], u)
+	for fold, g := range v.groups() {
+		g.show(titles[fold], u)
+	}
 	u.Invalidate()
 }
 
@@ -355,6 +390,7 @@ type sitesView struct {
 	empty *widget.Fold
 	share *widget.Button
 	uhd   *widget.Checkbox
+	mp3   *widget.Checkbox
 }
 
 func newSites() *sitesView {
@@ -379,8 +415,11 @@ func newSites() *sitesView {
 	v.uhd = widget.NewCheckbox("Recommend 4K copies first")
 	v.uhd.Detail = "Without it, Veil recommends 1080p first: far smaller files that more people share."
 	v.uhd.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return Prefer4K{On: on} }
+	v.mp3 = widget.NewCheckbox("Recommend MP3 before FLAC")
+	v.mp3.Detail = "Without it, Veil recommends FLAC first for music: it keeps all of the CD's sound, in files about three times as large."
+	v.mp3.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return PreferMP3{On: on} }
 
-	col := widget.Column(title, about, buttons, scroll, widget.NewDivider(), v.uhd).Grow(scroll, 1)
+	col := widget.Column(title, about, buttons, scroll, widget.NewDivider(), v.uhd, v.mp3).Grow(scroll, 1)
 	col.Cross = widget.CrossStretch
 	v.Flex = widget.Column(widget.NewPad(widget.NewSized(col, 620, 0)))
 	v.Flex.Cross = widget.CrossCenter
@@ -392,6 +431,7 @@ func (v *sitesView) show(s SitesState, u *gunim.UI) {
 	v.empty.SetOpen(len(s.Sites) == 0, u)
 	v.share.Disabled, v.share.Why = len(s.Sites) == 0, "Add a site first"
 	v.uhd.SetChecked(s.Prefer4K, u)
+	v.mp3.SetChecked(s.PreferMP3, u)
 	widget.Sync(v.list, u, s.Sites, func(x search.Source) widget.Key { return widget.Key(strings.ToLower(x.Name)) }, newSiteLine, (*siteLine).set)
 	u.Invalidate()
 }
@@ -420,6 +460,12 @@ func newSiteLine(s search.Source) *siteLine {
 func (l *siteLine) set(s search.Source, u *gunim.UI) {
 	l.on.SetChecked(!s.Off, u)
 	l.host.Text = s.Host()
+	switch s.For {
+	case search.ForVideo:
+		l.host.Text += " · films and shows only"
+	case search.ForMusic:
+		l.host.Text += " · music only"
+	}
 }
 
 // buildImport shows which addresses a file would have Veil ask, before

@@ -19,7 +19,7 @@ type Search struct {
 type Work struct {
 	// Key tells works apart within one search.
 	Key string `json:"key"`
-	// Kind is "movie", "show" or "other".
+	// Kind is "movie", "show", "music" or "other".
 	Kind    string `json:"kind"`
 	Title   string `json:"title"`
 	Year    int    `json:"year,omitempty"`
@@ -55,7 +55,7 @@ type Work struct {
 	Match  int `json:"match"`
 	Health int `json:"health"`
 	// Fold is "" for a title to show, or the group it is tucked away in:
-	// FoldEpisodes or FoldOther.
+	// FoldEpisodes, FoldOther, or one of music's.
 	Fold string `json:"fold,omitempty"`
 }
 
@@ -101,6 +101,8 @@ type Options struct {
 	// Prefer4K puts 2160p before 1080p. Without it 1080p comes first: it
 	// is far smaller, and more people share it.
 	Prefer4K bool
+	// PreferMP3 has RankMusic put MP3 and its like before FLAC.
+	PreferMP3 bool
 }
 
 // order is the resolutions Best is picked from, the wanted one first.

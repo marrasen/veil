@@ -91,6 +91,8 @@ type Settings struct {
 	Favorites []string        `json:"favorites,omitempty"`
 	// Prefer4K has the search page recommend 2160p before 1080p.
 	Prefer4K bool `json:"prefer_4k,omitempty"`
+	// PreferMP3 has it recommend MP3 before FLAC.
+	PreferMP3 bool `json:"prefer_mp3,omitempty"`
 
 	// Notes are the user's lists of things to look for.
 	Notes []NoteList `json:"notes,omitempty"`
