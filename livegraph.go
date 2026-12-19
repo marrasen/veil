@@ -9,9 +9,9 @@ import (
 	"github.com/marrasen/gunim/widget"
 )
 
-// speedGraph is gunim's live graph, left out where it has no room. At no
-// width at all, as in a column being hidden, gunim's draws points without
-// end and takes all the computer's memory.
+// speedGraph is gunim's live graph, left out where it has no room, as in
+// a column being hidden. Left unpainted, it also asks for no frames, so
+// the window can rest.
 type speedGraph struct{ *widget.LiveGraph }
 
 // leastGraph is the narrowest a graph is drawn.
