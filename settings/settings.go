@@ -92,6 +92,9 @@ type Settings struct {
 	// Prefer4K has the search page recommend 2160p before 1080p.
 	Prefer4K bool `json:"prefer_4k,omitempty"`
 
+	// Notes are the user's lists of things to look for.
+	Notes []NoteList `json:"notes,omitempty"`
+
 	// Table is how the list of downloads shows.
 	Table Table `json:"table,omitzero"`
 }
@@ -109,6 +112,7 @@ func (s Settings) Clone() Settings {
 	s.Folders = slices.Clone(s.Folders)
 	s.Sites, s.Favorites = slices.Clone(s.Sites), slices.Clone(s.Favorites)
 	s.Table.Hidden = slices.Clone(s.Table.Hidden)
+	s.Notes = CloneNotes(s.Notes)
 	return s
 }
 

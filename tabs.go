@@ -23,6 +23,7 @@ const (
 	tabServers   = "servers"
 	tabBrowser   = "browser"
 	tabSites     = "sites"
+	tabNotes     = "notes"
 
 	searchPrefix  = "search-"
 	detailsPrefix = "details-"
@@ -42,6 +43,7 @@ type Tab struct {
 	Servers *ServersState
 	Browser *BrowserState
 	Sites   *SitesState
+	Notes   *NotesState
 }
 
 // sideWindow is a window the user dragged tabs out to.
@@ -301,6 +303,15 @@ func (a *app) tabStates() []Tab {
 			if shown {
 				t.Sites = &SitesState{Sites: slices.Clone(a.s.Sites), Prefer4K: a.s.Prefer4K}
 			}
+		case tabNotes:
+			t.Title = "Notes"
+			if n := a.openNotes(); n > 0 {
+				t.Badge = strconv.Itoa(n)
+			}
+			if shown {
+				s := a.notesState()
+				t.Notes = &s
+			}
 		case searchPrefix:
 			f := a.finds[id]
 			if f == nil {
@@ -372,6 +383,7 @@ func (a *app) dropDialogs() {
 	}
 	clear(a.dialogs)
 	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
+	a.noting = NoteDialog{}
 	a.endEdit()
 }
 
@@ -392,6 +404,8 @@ func (a *app) dialogsClosed(c gunim.Client) {
 			a.importing = ImportState{}
 		case a.editing.ID != 0 && id == siteID(a.editing.ID):
 			a.endEdit()
+		case a.noting.ID != 0 && id == noteID(a.noting.ID):
+			a.noting = NoteDialog{}
 		}
 	}
 	if a.hasWindow() {
@@ -413,5 +427,6 @@ func (a *app) newWindow(win int, o gunim.WindowOptions) (*gunim.Window, error) {
 	registerAsk(w)
 	registerImport(w)
 	registerSite(w)
+	registerNote(w)
 	return w, nil
 }

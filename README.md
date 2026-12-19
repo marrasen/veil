@@ -67,6 +67,12 @@ on top; see *Lock* below.
   people would want: 1080p with enough seeders and a good picture, or 4K with *Recommend 4K
   copies first* on. **Download** opens the same dialog as any other download.
   The star keeps a search under the bookmark button beside it. Locking Veil closes the searches. Veil keeps no other record of what you search for.
+- **Notes**: the list button beside **Search**, or *File → Notes*, opens lists of what you want to look for
+  later, such as a film that isn't out yet. Make a list for each kind, such as Films or Music. Type a note and press Enter; give it
+  search words of its own if the note isn't what to search for. The magnifying glass on a note searches for it in a
+  new tab. Tick a note when you're done with it. **Hide ticked** shows only the rest, and a line under the list brings the ticked ones back. The pencil
+  changes a note or moves it to another list, the bin deletes it at once, and the **…** button renames or deletes
+  the list, or deletes its ticked notes. Notes are encrypted with your other settings, and with your PIN or password if you have set one.
 - **Adding a search site by hand**: *Settings → Search sites… → Add a site…* takes a name and
   the address of a search. Press **Try it**: Veil asks the site through the VPN, works out
   where in the answer the torrents are, and shows some it found. It works with sites that answer with
@@ -98,7 +104,7 @@ on top; see *Lock* below.
   are, roughly how long each one's list of files and pieces is, and which piece
   numbers are done. Not encrypted: the downloaded files themselves.
 - **Backup**: *Settings → Back up settings…* writes the settings, search sites, favorite
-  searches and account number to a file encrypted with a password of its own. The password is all that
+  searches, notes and account number to a file encrypted with a password of its own. The password is all that
   protects the file, so make it long. This computer's VPN key, a WireGuard file and
   the list of downloads aren't in it. *Restore a backup…*, there or on the first
   page of the setup, puts it back. On a new computer Veil logs in to the account

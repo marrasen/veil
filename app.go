@@ -144,6 +144,11 @@ type app struct {
 	// siteSeq numbers them.
 	editing siteEdit
 	siteSeq int
+	// noteList is the list of notes shown, noting the open dialog about
+	// notes, or has no ID, and noteSeq numbers them.
+	noteList int
+	noting   NoteDialog
+	noteSeq  int
 	// fake is the fake VPN, with -fakevpn.
 	fake *fakeVPN
 	// forgotten are downloads removed while no engine ran. An engine
@@ -305,7 +310,7 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 // devTab opens the tab -view names.
 func (a *app) devTab() {
 	switch devView {
-	case tabBrowser, tabServers, tabSites:
+	case tabBrowser, tabServers, tabSites, tabNotes:
 		a.openTab(devView)
 	case "search":
 		a.openSearch()
@@ -346,6 +351,7 @@ func (a *app) show() {
 func (a *app) windowClosed() {
 	a.c = gunim.Client{}
 	a.offerShown, a.asked, a.importing = 0, AskState{}, ImportState{}
+	a.noting = NoteDialog{}
 	a.endEdit()
 	clear(a.dialogs)
 	a.gatherTabs()
@@ -395,7 +401,7 @@ func (a *app) handle(in gunim.Intent) {
 		a.handleLocked(in)
 		return
 	}
-	if a.handleSearch(in) {
+	if a.handleSearch(in) || a.handleNotes(in) {
 		return
 	}
 	switch in := in.(type) {

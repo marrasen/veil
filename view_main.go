@@ -149,9 +149,10 @@ func (v *mainView) head() gunim.Node {
 	v.mark = newMark()
 	v.mark.Size = 40
 	name := widget.NewLabel("Veil")
-	name.Size = widget.HeadingSize
+	// Cut short in a narrow window, rather than a letter to a line.
+	name.Size, name.MaxLines = widget.HeadingSize, 1
 	v.exit = widget.NewLabel("")
-	v.exit.Size, v.exit.Color, v.exit.Fades = smallText, faintInk, true
+	v.exit.Size, v.exit.Color, v.exit.Fades, v.exit.MaxLines = smallText, faintInk, true, 2
 	words := widget.Column(name, v.exit)
 	words.Cross, words.Gap = widget.CrossStretch, theme.Fixed[float32](1)
 	v.place = widget.NewButton("")
@@ -160,9 +161,11 @@ func (v *mainView) head() gunim.Node {
 	v.place.OnClick = widget.Sends(OpenServers{})
 	find := plain("Search", icon.Search, OpenSearch{})
 	find.Tooltip = "Search for torrents in a new tab"
+	notes := widget.NewIconButton(icon.ListTodo, "Notes: what to look for later")
+	notes.OnClick = widget.Sends(OpenNotes{})
 	v.vpn = widget.NewStatusSwitch("")
 	v.vpn.OnChange = func(on bool, _ *gunim.UI) gunim.Intent { return SwitchVPN{On: on} }
-	row := widget.Row(v.mark, words, v.place, find, v.vpn).Grow(words, 1)
+	row := widget.Row(v.mark, words, v.place, find, notes, v.vpn).Grow(words, 1)
 	row.Cross = widget.CrossCenter
 	return inset(row, 10, 16, 6, 14)
 }
@@ -189,6 +192,8 @@ func (v *mainView) pane(id string) gunim.Node {
 		n = newBrowser()
 	case tabSites:
 		n = newSites()
+	case tabNotes:
+		n = newNotes()
 	case searchPrefix:
 		n = newSearchView(id)
 	case detailsPrefix:
@@ -220,6 +225,8 @@ func (v *mainView) face(n *dock.Node) dock.Face {
 		f.Icon = icon.Globe
 	case tabSites:
 		f.Icon = icon.ListChecks
+	case tabNotes:
+		f.Icon = icon.ListTodo
 	case searchPrefix:
 		f.Icon = icon.Search
 	case detailsPrefix:
@@ -283,6 +290,11 @@ func (v *mainView) fill(n gunim.Node, t Tab, u *gunim.UI) bool {
 			n.show(*t.Sites, u)
 		}
 		return t.Sites != nil
+	case *notesView:
+		if t.Notes != nil {
+			n.show(*t.Notes, u)
+		}
+		return t.Notes != nil
 	}
 	return true
 }
@@ -400,6 +412,7 @@ func (v *mainView) showMenus(s MainState) {
 		{"&File", []entry{
 			{widget.MenuItem{Label: "&Open .torrent file…", Icon: icon.FileUp}, ChooseTorrents{}},
 			{widget.MenuItem{Label: "New &search", Hint: "Ctrl+T", Icon: icon.Search}, OpenSearch{}},
+			{widget.MenuItem{Label: "&Notes", Icon: icon.ListTodo}, OpenNotes{}},
 			{widget.MenuItem{Label: "&Add a download folder…", Icon: icon.FolderPlus}, AddFolder{}},
 			{widget.MenuItem{Label: "&Lock Veil", Hint: lockHint(s.HasLock), Icon: icon.Lock, Disabled: !s.HasLock, Break: true}, LockVeil{}},
 			{widget.MenuItem{Label: "&Close window", Hint: "Keeps downloading", Icon: icon.X}, CloseWindow{}},

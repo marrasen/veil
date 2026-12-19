@@ -531,14 +531,14 @@ func buildAsk(s AskState) *widget.Dialog {
 		if s.Kind == askChangePIN {
 			title, ok, newLabel = "Change the PIN or password", "Change", "New one"
 		}
-		about = "It encrypts all of Veil's settings, your Mullvad account number and the list of downloads included. Veil asks for it each time it starts, and until you type it the VPN stays off and downloads wait.\n\nNobody can recover it. If you forget it, you set Veil up again. The downloaded files themselves aren't encrypted: anyone who can open their folder sees them."
+		about = "It encrypts all of Veil's settings, your Mullvad account number, your notes and the list of downloads included. Veil asks for it each time it starts, and until you type it the VPN stays off and downloads wait.\n\nNobody can recover it. If you forget it, you set Veil up again. The downloaded files themselves aren't encrypted: anyone who can open their folder sees them."
 	case askDropPIN:
 		title, ok = "Turn off the PIN or password?", "Turn off"
 		about = "Veil then starts without asking. Its settings stay encrypted under your Windows login."
 		ic = icon.LockOpen
 	case askBackup:
 		title, ok, newLabel, least = "Back up Veil's settings", "Choose where…", "Backup password", settings.MinBackupPassword
-		about = fmt.Sprintf("The file holds your settings and Mullvad account number, encrypted with this password. Make it long, at least %d characters: the password alone protects the file, and nobody can recover it.\n\nThis computer's VPN key and your list of downloads aren't in it.", settings.MinBackupPassword)
+		about = fmt.Sprintf("The file holds your settings, your notes and Mullvad account number, encrypted with this password. Make it long, at least %d characters: the password alone protects the file, and nobody can recover it.\n\nThis computer's VPN key and your list of downloads aren't in it.", settings.MinBackupPassword)
 		ic = icon.Archive
 	case askRestore:
 		title, ok = "Restore "+filepath.Base(s.File), "Restore"
