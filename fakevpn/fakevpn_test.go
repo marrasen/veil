@@ -204,10 +204,13 @@ func TestPauseResume(t *testing.T) {
 	if err := e.SetPaused(sample.Hash, true); err != nil {
 		t.Fatal(err)
 	}
+	// The seeder may have answered just before the pause, so what counts
+	// is that nothing more comes in once the peers are gone.
+	before := waitFor(t, e, sample.Hash, 5*time.Second, func(s engine.Status) bool { return s.Paused && s.Peers == 0 })
 	time.Sleep(3 * time.Second)
 	s := waitFor(t, e, sample.Hash, time.Second, func(engine.Status) bool { return true })
-	if !s.Paused || s.HaveInfo || s.Done != 0 || s.Peers != 0 {
-		t.Fatalf("paused, it stands at %+v", s)
+	if !s.Paused || s.Completed || s.HaveInfo != before.HaveInfo || s.Done != before.Done || s.Peers != 0 {
+		t.Fatalf("paused at %+v, it went on to %+v", before, s)
 	}
 	e.Close()
 	noTrace(t, state, sample, done)
