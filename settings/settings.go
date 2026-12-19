@@ -28,6 +28,9 @@ type Secrets struct {
 	// device's key (base64), when Veil was set up by logging in.
 	Account    string `json:"account,omitempty"`
 	PrivateKey string `json:"private_key,omitempty"`
+	// DownloadsKey is the key the list of downloads is encrypted with. A
+	// new PIN or password leaves it as it is.
+	DownloadsKey []byte `json:"downloads_key,omitempty"`
 }
 
 // Device is this computer as registered on the Mullvad account.

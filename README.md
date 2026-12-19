@@ -67,8 +67,11 @@ on top; see *Lock* below.
   and until you type it the VPN stays off and downloads wait. *File → Lock Veil*
   (or the tray menu) locks the window at once while downloads go on. Nobody can
   recover a forgotten PIN: *Forgot it?* deletes the settings and the list of
-  downloads, and you set Veil up again. Not encrypted: the downloaded files, and
-  the names and magnet links of listed downloads, in `%APPDATA%\Veil\torrents`.
+  downloads, and you set Veil up again. The list of downloads, in
+  `%APPDATA%\Veil\torrents`, is encrypted too: names, files, magnet links and
+  folders. Someone who reads that folder can still see how many downloads there
+  are, roughly how long each one's list of files and pieces is, and which piece
+  numbers are done. Not encrypted: the downloaded files themselves.
 - **Backup**: *Settings → Back up settings…* writes the settings, search sites, favorite
   searches and account number to a file encrypted with a password of its own. The password is all that
   protects the file, so make it long. This computer's VPN key, a WireGuard file and

@@ -538,7 +538,7 @@ func buildAsk(s AskState) *widget.Dialog {
 		if s.Kind == askChangePIN {
 			title, ok, newLabel = "Change the PIN or password", "Change", "New one"
 		}
-		about = "It encrypts all of Veil's settings, your Mullvad account number included. Veil asks for it each time it starts, and until you type it the VPN stays off and downloads wait.\n\nNobody can recover it. If you forget it, you set Veil up again. The names of your downloads, and the downloaded files, aren't encrypted."
+		about = "It encrypts all of Veil's settings, your Mullvad account number and the list of downloads included. Veil asks for it each time it starts, and until you type it the VPN stays off and downloads wait.\n\nNobody can recover it. If you forget it, you set Veil up again. The downloaded files themselves aren't encrypted: anyone who can open their folder sees them."
 	case askDropPIN:
 		title, ok = "Turn off the PIN or password?", "Turn off"
 		about = "Veil then starts without asking. Its settings stay encrypted under your Windows login."

@@ -153,8 +153,8 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	if err == nil {
 		defer stopSingle()
 	}
-	// Handed-over .torrent files that never got added, from a run that
-	// ended before the VPN connected: Veil keeps no such history.
+	// Handed-over .torrent files that never got added, which an earlier
+	// Veil kept here: Veil keeps no such history.
 	_ = os.RemoveAll(filepath.Join(a.stateDir, "incoming"))
 
 	defer a.disconnect()
@@ -717,7 +717,9 @@ func (a *app) forget(hash string) {
 	if a.eng != nil {
 		err = a.eng.Remove(hash, false)
 	} else {
-		err = engine.Forget(a.stateDir, hash)
+		if err = a.makeKey(); err == nil {
+			err = engine.Forget(a.stateDir, a.s.DownloadsKey, hash)
+		}
 		a.forgotten = append(a.forgotten, hash)
 	}
 	if err != nil {
@@ -792,6 +794,31 @@ func (a *app) tunnelConfig() (tunnel.Config, string, error) {
 
 var errNoRelays = errors.New("Veil has no server list yet")
 
+// makeKey makes the key the list of downloads is encrypted with, unless
+// there is one. It is saved before anything is encrypted with it: lost,
+// it would take the list along.
+func (a *app) makeKey() error {
+	if len(a.s.DownloadsKey) > 0 {
+		return nil
+	}
+	key := engine.NewKey()
+	s := a.s.Clone()
+	s.DownloadsKey = key
+	if a.view == "setup" && !s.LoggedIn() {
+		// A WireGuard file is saved only once it has connected.
+		s.WireGuard = ""
+	}
+	if err := settings.Save(s, a.lock); err != nil {
+		return fmt.Errorf("couldn't save the settings: %w", err)
+	}
+	a.s.DownloadsKey = key
+	// Settings that got lost took their key with them.
+	if err := engine.DropEncrypted(a.stateDir); err != nil {
+		a.notice = "An old list of downloads couldn't be deleted: " + err.Error()
+	}
+	return nil
+}
+
 // connect starts the tunnel, checks it, and starts the engine on it.
 func (a *app) connect() {
 	a.disconnect()
@@ -800,6 +827,10 @@ func (a *app) connect() {
 	gen := a.gen
 	a.vpn, a.problem = PhaseWorking, ""
 	a.setup.Phase, a.setup.Detail = PhaseWorking, "Starting the VPN connection…"
+	if err := a.makeKey(); err != nil {
+		a.failConnect(err)
+		return
+	}
 	cfg, relay, err := a.tunnelConfig()
 	if errors.Is(err, errNoRelays) {
 		// The server list comes first; then try again.
@@ -826,7 +857,7 @@ func (a *app) connect() {
 		a.failConnect(err)
 		return
 	}
-	oldDir := a.s.Folders[0].Path
+	oldDir, key := a.s.Folders[0].Path, a.s.DownloadsKey
 	progress := func(detail string) {
 		a.post(func(a *app) {
 			if a.gen == gen {
@@ -836,7 +867,7 @@ func (a *app) connect() {
 		})
 	}
 	go func() {
-		t, e, exit, err := bringUp(a.ctx, cfg, a.stateDir, oldDir, a.s.Port, progress)
+		t, e, exit, err := bringUp(a.ctx, cfg, a.stateDir, key, oldDir, a.s.Port, progress)
 		a.post(func(a *app) {
 			if a.gen != gen {
 				if e != nil {
@@ -890,8 +921,12 @@ func (a *app) failConnect(err error) {
 	a.publish()
 }
 
-func bringUp(ctx context.Context, cfg tunnel.Config, stateDir, oldDir string, port int, progress func(string)) (*tunnel.Tunnel, *engine.Engine, tunnel.Exit, error) {
+func bringUp(ctx context.Context, cfg tunnel.Config, stateDir string, key []byte, oldDir string, port int, progress func(string)) (*tunnel.Tunnel, *engine.Engine, tunnel.Exit, error) {
 	var exit tunnel.Exit
+	// Before anything else, so it is done even if the VPN doesn't connect.
+	if err := engine.Encrypt(stateDir, key); err != nil {
+		return nil, nil, exit, err
+	}
 	t, err := tunnel.Start(cfg)
 	if err != nil {
 		return nil, nil, exit, err
@@ -911,7 +946,7 @@ func bringUp(ctx context.Context, cfg tunnel.Config, stateDir, oldDir string, po
 		progress("No answer yet, trying again…")
 	}
 	progress("Starting the torrent engine…")
-	e, err := engine.New(t, stateDir, oldDir, port)
+	e, err := engine.New(t, stateDir, key, oldDir, port)
 	if err != nil {
 		t.Close()
 		return nil, nil, exit, err

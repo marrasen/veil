@@ -77,7 +77,7 @@ func run(configPath string, runFor time.Duration) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	e, err := engine.New(t, dir+"/state", "", 41234)
+	e, err := engine.New(t, dir+"/state", engine.NewKey(), "", 41234)
 	if err != nil {
 		return err
 	}

@@ -1,8 +1,7 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,15 +26,14 @@ import (
 // offer is a download waiting for the user's answer.
 type offer struct {
 	id int
-	// link is the magnet link, or Veil's copy of the .torrent file, and
-	// original the file it came from, deleted once added unless the user
-	// keeps them.
+	// link is the magnet link. For a .torrent file, torrent is what it
+	// holds, kept in memory only, and original the file it came from,
+	// deleted once added unless the user keeps them.
 	link, original string
+	torrent        []byte
 	hash           string
 	name, detail   string
 }
-
-func (o offer) magnet() bool { return o.original == "" }
 
 // AddState is what the add dialog shows.
 type AddState struct {
@@ -92,8 +90,8 @@ func (a *app) offerMagnet(uri string) {
 	a.queueOffer(o)
 }
 
-// offerFile queues a .torrent file. Veil reads it into a copy of its own
-// at once: a browser deletes its copy when it closes.
+// offerFile queues a .torrent file. Veil reads it into memory at once:
+// a browser deletes its copy when it closes.
 func (a *app) offerFile(path string) {
 	if strings.EqualFold(filepath.Ext(path), shareExt) {
 		a.importSites(path)
@@ -108,46 +106,30 @@ func (a *app) offerFile(path string) {
 		a.notice = "Couldn't read " + filepath.Base(path)
 		return
 	}
-	dir := filepath.Join(a.stateDir, "incoming")
-	_ = os.MkdirAll(dir, 0o700)
-	var id [8]byte
-	_, _ = rand.Read(id[:])
-	copyPath := filepath.Join(dir, hex.EncodeToString(id[:])+".torrent")
-	if err := os.WriteFile(copyPath, b, 0o600); err != nil {
-		a.notice = err.Error()
-		return
-	}
-	mi, err := metainfo.LoadFromFile(copyPath)
+	mi, err := metainfo.Load(bytes.NewReader(b))
 	var info metainfo.Info
 	if err == nil {
 		info, err = mi.UnmarshalInfo()
 	}
 	if err != nil {
-		_ = os.Remove(copyPath)
 		a.notice = filepath.Base(path) + " isn't a torrent Veil can read."
 		return
 	}
 	files := len(info.UpvertedFiles())
-	a.queueOffer(offer{link: copyPath, original: path, hash: mi.HashInfoBytes().HexString(), name: info.BestName(),
+	a.queueOffer(offer{torrent: b, original: path, hash: mi.HashInfoBytes().HexString(), name: info.BestName(),
 		detail: plural(files, "file", "files") + " · " + size(info.TotalLength())})
 }
 
 // queueOffer queues o, unless that download is listed or asked about
 // already.
 func (a *app) queueOffer(o offer) {
-	drop := func(why string) {
-		a.notice = why
-		if !o.magnet() {
-			_ = os.Remove(o.link)
-		}
-	}
 	if slices.ContainsFunc(a.shown, func(s engine.Status) bool { return s.Hash == o.hash }) {
-		drop("“" + o.name + "” is in the list already.")
+		a.notice = "“" + o.name + "” is in the list already."
 		return
 	}
 	if slices.ContainsFunc(a.offers, func(q offer) bool { return q.hash == o.hash }) ||
 		slices.ContainsFunc(a.pending, func(p pendingLink) bool { return p.hash == o.hash }) {
-		drop("")
+		a.notice = ""
 		return
 	}
 	a.offerSeq++
@@ -209,16 +191,14 @@ func (a *app) startOffer(id int, folder string) {
 			a.s.Folder = folder
 			a.save()
 		}
-		a.pending = append(a.pending, pendingLink{link: o.link, original: o.original, hash: o.hash, dir: a.s.Folder})
+		a.pending = append(a.pending, pendingLink{link: o.link, torrent: o.torrent, original: o.original, hash: o.hash, dir: a.s.Folder})
 		a.addPending()
 	}
 	a.showOffer()
 }
 
 func (a *app) cancelOffer(id int) {
-	if o, ok := a.takeOffer(id); ok && !o.magnet() {
-		_ = os.Remove(o.link)
-	}
+	a.takeOffer(id)
 	a.showOffer()
 }
 

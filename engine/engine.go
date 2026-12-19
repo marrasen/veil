@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -50,11 +49,13 @@ type Engine struct {
 	cl       *torrent.Client
 	tun      Network
 	stateDir string
+	// vault encrypts what is kept about the downloads.
+	vault *vault
 	// oldDir is where downloads of an earlier Veil, which had one
 	// folder, are.
 	oldDir string
-	// pc remembers which pieces are done, for every folder, in stateDir,
-	// so the download folders hold only the downloads.
+	// pc remembers which pieces are done, for every folder, by the
+	// vault, so the download folders hold only the downloads.
 	pc storage.PieceCompletion
 
 	// conns is how many peers a download may connect to while it runs.
@@ -75,6 +76,8 @@ type Engine struct {
 // next run: where it goes, where it downloads until it is complete, the
 // magnet link it came from, if any, and whether it is paused.
 type record struct {
+	// Hash is its info hash, set as it is written.
+	Hash    string `json:"hash,omitempty"`
 	Dir     string `json:"dir"`
 	Staging string `json:"staging,omitempty"`
 	Magnet  string `json:"magnet,omitempty"`
@@ -96,16 +99,21 @@ type sample struct {
 	upRate   float64
 }
 
-// New starts a client that keeps what it needs to resume in stateDir.
+// New starts a client that keeps what it needs to resume in stateDir,
+// encrypted with key, made with NewKey.
 // Each download goes to the folder it was added with. oldDir is where an
 // earlier Veil put every download. port is the port inside the tunnel to
 // take peer connections on; Mullvad forwards none, so it matters little.
-func New(t Network, stateDir, oldDir string, port int) (*Engine, error) {
-	if err := os.MkdirAll(filepath.Join(stateDir, "torrents"), 0o700); err != nil {
+func New(t Network, stateDir string, key []byte, oldDir string, port int) (*Engine, error) {
+	v, err := openVault(stateDir, key)
+	if err != nil {
+		return nil, err
+	}
+	if err := Encrypt(stateDir, key); err != nil {
 		return nil, err
 	}
 	scrub(stateDir)
-	pc, err := storage.NewBoltPieceCompletion(stateDir)
+	pc, err := v.pieces()
 	if err != nil {
 		pc = storage.NewMapPieceCompletion()
 	}
@@ -150,7 +158,7 @@ func New(t Network, stateDir, oldDir string, port int) (*Engine, error) {
 		cl.AddListener(l)
 	}
 
-	e := &Engine{cl: cl, tun: t, stateDir: stateDir, oldDir: oldDir, pc: pc, conns: cfg.EstablishedConnsPerTorrent,
+	e := &Engine{cl: cl, tun: t, stateDir: stateDir, vault: v, oldDir: oldDir, pc: pc, conns: cfg.EstablishedConnsPerTorrent,
 		last: map[metainfo.Hash]sample{}, stores: map[string]storage.ClientImplCloser{}, records: map[metainfo.Hash]record{},
 		moving: map[metainfo.Hash]Status{}, problems: map[metainfo.Hash]string{}}
 	e.resume()

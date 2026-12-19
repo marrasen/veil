@@ -22,7 +22,7 @@ func home(t *testing.T) string {
 }
 
 func sample() Settings {
-	s := Settings{Secrets: Secrets{Account: "1234567890123456", PrivateKey: "the-private-key"},
+	s := Settings{Secrets: Secrets{Account: "1234567890123456", PrivateKey: "the-private-key", DownloadsKey: []byte("the-downloads-key")},
 		Device: Device{ID: "id", Name: "brave cat", IPv4: "10.1.2.3"}, Location: "se-got", Relay: "se-got-wg-001",
 		Staging: "/staging-folder", KeepTorrentFiles: true, Port: 30001, ProxyPort: 1081}
 	s.AddFolder("/films-folder")
@@ -193,11 +193,11 @@ func TestBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.PrivateKey != "" || got.WireGuard != "" || got.Device != (Device{}) {
+	if got.PrivateKey != "" || got.DownloadsKey != nil || got.WireGuard != "" || got.Device != (Device{}) {
 		t.Error("the backup holds this computer's VPN key")
 	}
 	want := sample()
-	want.PrivateKey, want.Device, want.Relay = "", Device{}, ""
+	want.PrivateKey, want.DownloadsKey, want.Device, want.Relay = "", nil, Device{}, ""
 	same(t, got, want)
 	for _, bad := range []string{"", "{}", "not json", `{"kind":"veil backup"}`} {
 		if _, err := ReadBackup([]byte(bad), "x"); err == nil {

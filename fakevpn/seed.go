@@ -1,6 +1,7 @@
 package fakevpn
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -74,22 +75,18 @@ func (s *Server) Seed(work, name string, files []SampleFile, seed uint64) (*Samp
 	}
 	mi := metainfo.MetaInfo{InfoBytes: b}
 	tf := filepath.Join(work, name+".torrent")
-	f, err := os.Create(tf)
+	var torrent bytes.Buffer
+	if err := mi.Write(&torrent); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(tf, torrent.Bytes(), 0o644); err != nil {
+		return nil, err
+	}
+	eng, err := engine.New(s.side, filepath.Join(work, "seed-state"), engine.NewKey(), "", SeedPort)
 	if err != nil {
 		return nil, err
 	}
-	err = mi.Write(f)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return nil, err
-	}
-	eng, err := engine.New(s.side, filepath.Join(work, "seed-state"), "", SeedPort)
-	if err != nil {
-		return nil, err
-	}
-	if err := eng.AddFile(tf, engine.Target{Dir: dir}); err != nil {
+	if err := eng.AddTorrent(torrent.Bytes(), engine.Target{Dir: dir}); err != nil {
 		eng.Close()
 		return nil, err
 	}

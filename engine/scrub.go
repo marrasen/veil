@@ -2,7 +2,6 @@ package engine
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,8 +11,10 @@ import (
 )
 
 // boltFile is where the torrent library keeps which pieces are done, in
-// the state folder.
+// the torrents folder, and piecesBucket the bucket it keeps them in.
 const boltFile = ".torrent.bolt.db"
+
+var piecesBucket = []byte("completion")
 
 // scrubMu keeps two scrubs, from an engine starting and from a download
 // forgotten meanwhile, from sharing the temporary file.
@@ -26,7 +27,7 @@ var scrubMu sync.Mutex
 func scrub(stateDir string) {
 	scrubMu.Lock()
 	defer scrubMu.Unlock()
-	p := filepath.Join(stateDir, boltFile)
+	p := filepath.Join(torrentsDir(stateDir), boltFile)
 	if _, err := os.Stat(p); err != nil {
 		return
 	}
@@ -36,7 +37,7 @@ func scrub(stateDir string) {
 	}
 	empty := true
 	_ = src.View(func(tx *bbolt.Tx) error {
-		if b := tx.Bucket([]byte("completion")); b != nil {
+		if b := tx.Bucket(piecesBucket); b != nil {
 			k, _ := b.Cursor().First()
 			empty = k == nil
 		}
@@ -71,11 +72,10 @@ func scrub(stateDir string) {
 func ForgetAll(stateDir string) error {
 	scrubMu.Lock()
 	defer scrubMu.Unlock()
-	err := os.RemoveAll(filepath.Join(stateDir, "torrents"))
+	err := os.RemoveAll(torrentsDir(stateDir))
+	// An earlier Veil kept the record of done pieces beside that folder.
 	for _, p := range []string{boltFile, boltFile + ".new"} {
-		if rerr := os.Remove(filepath.Join(stateDir, p)); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-			err = errors.Join(err, rerr)
-		}
+		err = errors.Join(err, remove(filepath.Join(stateDir, p)))
 	}
 	return err
 }

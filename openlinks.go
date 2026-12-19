@@ -30,10 +30,11 @@ func linkArgs(args []string) []string {
 }
 
 // pendingLink is a download the user said yes to that waits for the
-// VPN: a magnet link, or Veil's copy of a .torrent file and the file it
-// came from, and the folder it goes to.
+// VPN: a magnet link, or what a .torrent file holds and the file it came
+// from, and the folder it goes to.
 type pendingLink struct {
 	link, original string
+	torrent        []byte
 	hash, dir      string
 }
 
@@ -64,8 +65,7 @@ func (a *app) addPending() {
 		if p.original == "" {
 			err = a.eng.AddMagnet(p.link, to)
 		} else {
-			err = a.eng.AddFile(p.link, to)
-			_ = os.Remove(p.link)
+			err = a.eng.AddTorrent(p.torrent, to)
 			if err == nil {
 				a.dropTorrentFile(p.original)
 			}

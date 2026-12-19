@@ -3,10 +3,18 @@ package fakevpn
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	g "github.com/anacrolix/generics"
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
 
 	"github.com/marrasen/veil/engine"
 	"github.com/marrasen/veil/tunnel"
@@ -72,6 +80,36 @@ func waitFor(t *testing.T, e *engine.Engine, hash string, d time.Duration, ok fu
 	return last
 }
 
+// noTrace checks nothing in the state folder tells what the download is
+// or where it goes.
+func noTrace(t *testing.T, state string, s *Sample, dirs ...string) {
+	t.Helper()
+	raw, _ := hex.DecodeString(s.Hash)
+	words := append([]string{s.Hash, string(raw), s.Name, "a.bin", "magnet:", "pieces"}, dirs...)
+	files := 0
+	err := filepath.WalkDir(state, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		files++
+		b, err := os.ReadFile(p)
+		if err != nil {
+			// The library holds its record open, which Windows may refuse.
+			t.Logf("skipped %s: %v", p, err)
+			return nil
+		}
+		for _, w := range words {
+			if bytes.Contains(b, []byte(w)) || strings.Contains(d.Name(), w) {
+				t.Errorf("%s gives away %q", p, w)
+			}
+		}
+		return nil
+	})
+	if err != nil || files == 0 {
+		t.Errorf("looked at %d files: %v", files, err)
+	}
+}
+
 // A magnet link downloads through the tunnel into the staging folder,
 // moves to its folder once complete, and lists its files. Removed, it
 // leaves only the files.
@@ -85,7 +123,8 @@ func TestDownloadStagedThenRemove(t *testing.T) {
 	defer sample.Close()
 
 	state, done, staging := filepath.Join(work, "state"), filepath.Join(work, "done"), filepath.Join(work, "staging")
-	e, err := engine.New(tun, state, "", 30000)
+	key := engine.NewKey()
+	e, err := engine.New(tun, state, key, "", 30000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +159,7 @@ func TestDownloadStagedThenRemove(t *testing.T) {
 		t.Errorf("files = %+v", files)
 	}
 
+	noTrace(t, state, sample, done, staging)
 	if err := e.Remove(sample.Hash, false); err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +167,11 @@ func TestDownloadStagedThenRemove(t *testing.T) {
 	if left, _ := os.ReadDir(filepath.Join(state, "torrents")); len(left) != 0 {
 		t.Errorf("state still holds %v", left)
 	}
-	if _, err := os.Stat(filepath.Join(state, ".torrent.bolt.db")); !os.IsNotExist(err) {
-		t.Errorf("the piece record is still there (%v)", err)
-	}
 	if _, err := os.Stat(filepath.Join(done, "Veil sample", "a.bin")); err != nil {
 		t.Errorf("the downloaded file went: %v", err)
 	}
 	// Started again, the engine has nothing to resume.
-	e, err = engine.New(tun, state, "", 30000)
+	e, err = engine.New(tun, state, key, "", 30000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +191,8 @@ func TestPauseResume(t *testing.T) {
 	}
 	defer sample.Close()
 	state, done := filepath.Join(work, "state"), filepath.Join(work, "done")
-	e, err := engine.New(tun, state, "", 30001)
+	key := engine.NewKey()
+	e, err := engine.New(tun, state, key, "", 30001)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,8 +210,9 @@ func TestPauseResume(t *testing.T) {
 		t.Fatalf("paused, it stands at %+v", s)
 	}
 	e.Close()
+	noTrace(t, state, sample, done)
 
-	e, err = engine.New(tun, state, "", 30001)
+	e, err = engine.New(tun, state, key, "", 30001)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,4 +225,76 @@ func TestPauseResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, e, sample.Hash, 60*time.Second, func(s engine.Status) bool { return s.Completed && !s.Paused })
+}
+
+// What an earlier Veil kept in the clear is encrypted as the engine
+// starts, and the downloads go on from where they were.
+func TestEncryptsOldList(t *testing.T) {
+	srv, tun := up(t)
+	work := t.TempDir()
+	sample, err := srv.Seed(filepath.Join(work, "net"), "Old sample", sampleFiles, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sample.Close()
+	meta, err := os.ReadFile(sample.TorrentFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h metainfo.Hash
+	if err := h.FromHexString(sample.Hash); err != nil {
+		t.Fatal(err)
+	}
+	for _, withRecord := range []bool{true, false} {
+		state := filepath.Join(work, "state", map[bool]string{true: "new", false: "oldest"}[withRecord])
+		torrents := filepath.Join(state, "torrents")
+		if err := os.MkdirAll(torrents, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(torrents, sample.Hash+".torrent"), meta, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		oldDir := sample.Dir
+		if withRecord {
+			oldDir = ""
+			b, _ := json.Marshal(map[string]any{"dir": sample.Dir, "magnet": sample.Magnet, "paused": true})
+			if err := os.WriteFile(filepath.Join(torrents, sample.Hash+".json"), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pc, err := storage.NewBoltPieceCompletion(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pc.Set(metainfo.PieceKey{InfoHash: h, Index: 0}, g.Some(true)); err != nil {
+			t.Fatal(err)
+		}
+		pc.Close()
+
+		key := engine.NewKey()
+		if err := engine.Encrypt(state, key); err != nil {
+			t.Fatal(err)
+		}
+		noTrace(t, state, sample, sample.Dir)
+		e, err := engine.New(tun, state, key, oldDir, 30002)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := waitFor(t, e, sample.Hash, 10*time.Second, func(s engine.Status) bool { return s.HaveInfo && s.Done > 0 })
+		if s.Name != "Old sample" || s.Dir != sample.Dir || s.Paused != withRecord {
+			t.Errorf("it came back as %+v", s)
+		}
+		e.Close()
+		noTrace(t, state, sample, sample.Dir)
+
+		// Another key reads nothing, and breaks nothing.
+		e, err = engine.New(tun, state, engine.NewKey(), "", 30002)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.Snapshot(); len(got) != 0 {
+			t.Errorf("another key lists %+v", got)
+		}
+		e.Close()
+	}
 }

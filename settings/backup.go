@@ -25,9 +25,10 @@ var errNotBackup = errors.New("that file isn't a Veil backup")
 
 // Backup encrypts s with password. This computer's own VPN key stays out
 // of it, and so does a WireGuard file, which holds one: two computers
-// can't share a key. The account number is in it.
+// can't share a key. The list of downloads stays here, and its key too. The account number is in it.
 func Backup(s Settings, password string) ([]byte, error) {
 	s.PrivateKey, s.WireGuard = "", ""
+	s.DownloadsKey = nil
 	s.Device, s.Relay = Device{}, ""
 	plain, err := marshalAll(s)
 	if err != nil {
