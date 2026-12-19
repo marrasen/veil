@@ -21,6 +21,7 @@ import (
 	"github.com/marrasen/gunim/widget/dock"
 
 	"github.com/marrasen/veil/engine"
+	"github.com/marrasen/veil/links"
 	"github.com/marrasen/veil/mullvad"
 	"github.com/marrasen/veil/proxy"
 	"github.com/marrasen/veil/search"
@@ -183,6 +184,7 @@ func serve(ctx context.Context, ga *gunim.App, shot func(gunim.Client)) error {
 	if err == nil {
 		defer stopSingle()
 	}
+	go freshIcons(a.stateDir, version, links.RefreshIcons)
 	// Handed-over .torrent files that never got added, which an earlier
 	// Veil kept here: Veil keeps no such history.
 	_ = os.RemoveAll(filepath.Join(a.stateDir, "incoming"))

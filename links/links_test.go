@@ -3,6 +3,7 @@
 package links
 
 import (
+	"os"
 	"testing"
 
 	"golang.org/x/sys/windows/registry"
@@ -51,4 +52,16 @@ func TestStatusReadsWindows(t *testing.T) {
 	if m || tr {
 		t.Fatal("a missing exe can't be the handler")
 	}
+}
+
+func TestRefreshIcons(t *testing.T) {
+	if n := len(shortcuts()); n != 3 {
+		t.Fatalf("%d places for shortcuts, want 3", n)
+	}
+	// Only that Windows takes the calls; it doesn't answer them.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	RefreshIcons(exe)
 }

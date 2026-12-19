@@ -2,14 +2,15 @@ package main
 
 import (
 	"context"
-	"github.com/marrasen/veil/art"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/marrasen/gunim/install"
 	"github.com/marrasen/gunim/single"
 
+	"github.com/marrasen/veil/art"
 	"github.com/marrasen/veil/links"
 	"github.com/marrasen/veil/settings"
 )
@@ -101,3 +102,23 @@ const (
 	quitArg = "-quit-running"
 	pingArg = "-ping"
 )
+
+// freshIcons has Windows show this version's icon, on the first start of
+// each version. The file it keeps in dir holds the version only.
+func freshIcons(dir, version string, refresh func(exe string)) {
+	if !install.IsRelease(version) {
+		return
+	}
+	path := filepath.Join(dir, "icon-version")
+	if b, err := os.ReadFile(path); err == nil && string(b) == version {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	refresh(exe)
+	if os.MkdirAll(dir, 0o700) == nil {
+		_ = settings.WriteFile(path, []byte(version))
+	}
+}
