@@ -137,14 +137,14 @@ func New(t Network, stateDir string, key []byte, oldDir string, port int) (*Engi
 
 	// uTP and the DHT share this socket.
 	cfg.ListenPacket = func(network, addr string) (net.PacketConn, error) {
-		return t.ListenUDP(port)
+		return newPacketConn(t.ListenUDP(port))
 	}
 	// Trackers, metadata and web seeds.
 	cfg.HTTPProxy = nil
 	cfg.HTTPDialContext = t.DialContext
 	cfg.TrackerDialContext = t.DialContext
 	cfg.TrackerListenPacket = func(network, addr string) (net.PacketConn, error) {
-		return t.ListenUDP(0)
+		return newPacketConn(t.ListenUDP(0))
 	}
 	cfg.WebTransport = &http.Transport{Proxy: nil, DialContext: t.DialContext, MaxConnsPerHost: 10}
 	cfg.DhtStartingNodes = func(network string) dht.StartingNodesGetter {
