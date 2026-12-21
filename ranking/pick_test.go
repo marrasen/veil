@@ -105,3 +105,28 @@ func FuzzRank(f *testing.F) {
 		Rank(&s, Options{})
 	})
 }
+
+// FLAC or MP3 is music only when nothing in the name points to a picture.
+func TestFLACSoundInFilm(t *testing.T) {
+	for name, audio := range map[string]bool{
+		"Harbor Lights 2019 1080p BluRay FLAC 2.0 x264-GRP": false,
+		"Harbor Lights 2019 2160p WEB-DL DDP5.1 HEVC":       false,
+		"Harbor Lights 2019 720p BRRip MP3 x264":            false,
+		"Harbor Lights 2019 FLAC 24bit":                     true,
+		"Harbor Lights 2019 1080p Soundtrack FLAC":          true,
+		"Harbor Lights (Original Score) 2019 MP3 320kbps":   true,
+	} {
+		h := hit("a", name, 10, 1)
+		if r := readRelease(&h); r.audio != audio {
+			t.Errorf("%s: music %v, want %v", name, r.audio, audio)
+		}
+	}
+	s := Search{Query: "harbor lights", Hits: []Hit{
+		hit("f", "Harbor Lights 2019 1080p BluRay FLAC 2.0 x264-GRP", 300, 9),
+		hit("m", "Harbor Lights 2019 FLAC", 300, 0.4),
+	}}
+	Rank(&s, Options{})
+	if s.Works[0].Best != "f" {
+		t.Errorf("the film with FLAC sound isn't Best: %+v", s.Works[0])
+	}
+}

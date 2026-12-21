@@ -136,8 +136,10 @@ var (
 	// HDR10Plus, HLG, DV, DoVi, and the run-together "DVHDR10". Never "HDRip".
 	relHDRRE = regexp.MustCompile(`^(?:(?:dv|dovi)?hdr(?:10(?:plus|p)?)?|dv|dovi|hlg)$`)
 	// Music, not video: a soundtrack or an album that shares the title.
-	relAudioWords = map[string]bool{"flac": true, "mp3": true, "soundtrack": true, "ost": true, "320kbps": true,
-		"24bit": true, "16bit": true, "discography": true, "album": true}
+	relAudioWords = map[string]bool{"soundtrack": true, "ost": true, "discography": true, "album": true}
+	// Sound formats mean music only in a name with no sign of a picture:
+	// "1080p BluRay FLAC 2.0 x264" is a film with FLAC sound.
+	relAudioFormatWords = map[string]bool{"flac": true, "mp3": true, "320kbps": true, "24bit": true, "16bit": true}
 )
 
 // readRelease reads quality, source, codec and flags from the words AFTER
@@ -176,7 +178,7 @@ func readRelease(h *Hit) *reading {
 			words = words[len(t):]
 		}
 	}
-	explicit, sdr := false, false
+	explicit, sdr, format := false, false, false
 	for i, w := range words {
 		next := ""
 		if i+1 < len(words) {
@@ -250,12 +252,18 @@ func readRelease(h *Hit) *reading {
 		if relAudioWords[w] {
 			r.audio = true
 		}
+		if relAudioFormatWords[w] {
+			format = true
+		}
 		if relClipWords[w] {
 			r.clip = true
 		}
 		if relBookWords[w] {
 			r.book = true
 		}
+	}
+	if format && r.res == "" && r.source == "" && r.codec == "" {
+		r.audio = true
 	}
 	if r.res == "" && r.source == "DVD" {
 		r.res = "SD"
