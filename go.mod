@@ -7,7 +7,7 @@ require (
 	github.com/anacrolix/dht/v2 v2.23.1-0.20260525063928-ec3a9bd99456
 	github.com/anacrolix/generics v0.3.0
 	github.com/anacrolix/torrent v1.64.0
-	github.com/marrasen/gunim v0.0.0-20261219201541-2c40e1abd6ff
+	github.com/marrasen/gunim v0.0.0-20261221143049-a4d4000d2f99
 	go.etcd.io/bbolt v1.3.6
 	golang.org/x/crypto v0.57.0
 	golang.org/x/sys v0.48.0

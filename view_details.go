@@ -1,8 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/icon"
@@ -84,16 +87,22 @@ func (a *app) detailsState(hash string) DetailsState {
 
 type detailsView struct {
 	*widget.Flex
-	hash    string
-	name    *widget.Label
-	status  *widget.Label
-	where   *widget.Link
-	pause   *widget.Button
-	remove  *widget.Button
-	downG   speedGraph
-	upG     speedGraph
-	table   *widget.Table
-	files   []engine.File
+	hash   string
+	name   *widget.Label
+	status *widget.Label
+	where  *widget.Link
+	pause  *widget.Button
+	remove *widget.Button
+	downG  speedGraph
+	upG    speedGraph
+	table  *widget.Table
+	files  []engine.File
+	// order is the files' places in files, as the table shows them, sorted
+	// by column sortBy (-1 for as the torrent lists them), the other way
+	// round with desc.
+	order   []int
+	sortBy  int
+	desc    bool
 	samples int
 	paused  bool
 	// says is the kind of words the status says.
@@ -103,7 +112,7 @@ type detailsView struct {
 }
 
 func newDetails(hash string) *detailsView {
-	v := &detailsView{hash: hash}
+	v := &detailsView{hash: hash, sortBy: -1}
 	v.pause = widget.NewButton("Pause")
 	v.pause.Icon = icon.Pause
 	v.pause.OnClick = func(*gunim.UI) gunim.Intent { return PauseTorrent{Hash: v.hash, On: !v.paused} }
@@ -150,6 +159,11 @@ func newDetails(hash string) *detailsView {
 			pct = fmt.Sprintf("%.0f%%", float64(f.Done)*100/float64(f.Size))
 		}
 		return widget.TableRow{Cells: []string{f.Path, size(f.Size), pct}, Icon: fileIcon(f.Path)}
+	}
+	v.table.OnSort = func(col int, desc bool, u *gunim.UI) gunim.Intent {
+		v.sortBy, v.desc = col, desc
+		v.sortFiles(u)
+		return nil
 	}
 	empty := widget.NewLabel("The file list comes once other peers send the torrent's details.")
 	empty.Color, empty.Align = faintInk, 1
@@ -219,18 +233,51 @@ func (v *detailsView) show(s DetailsState, u *gunim.UI) {
 		}
 		v.samples = s.Samples
 	}
-	if len(s.Files) != len(v.files) {
-		keys := make([]widget.Key, len(s.Files))
-		for i := range keys {
-			keys[i] = widget.Key(strconv.Itoa(i))
-		}
-		v.files = s.Files
-		v.table.SetKeys(keys, u)
-	}
 	v.files = s.Files
+	v.sortFiles(u)
 	if u != nil {
 		u.Invalidate()
 	}
+}
+
+// sortFiles puts the table's rows in the order asked for, and tells the
+// table only when it changes.
+func (v *detailsView) sortFiles(u *gunim.UI) {
+	order := make([]int, len(v.files))
+	for i := range order {
+		order[i] = i
+	}
+	done := func(f engine.File) float64 {
+		if f.Size <= 0 {
+			return 0
+		}
+		return float64(f.Done) / float64(f.Size)
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		fa, fb := v.files[a], v.files[b]
+		c := 0
+		switch v.sortBy {
+		case 0:
+			c = strings.Compare(strings.ToLower(fa.Path), strings.ToLower(fb.Path))
+		case 1:
+			c = cmp.Compare(fa.Size, fb.Size)
+		case 2:
+			c = cmp.Compare(done(fa), done(fb))
+		}
+		if v.desc {
+			c = -c
+		}
+		return c
+	})
+	if slices.Equal(order, v.order) {
+		return
+	}
+	v.order = order
+	keys := make([]widget.Key, len(order))
+	for i, at := range order {
+		keys[i] = widget.Key(strconv.Itoa(at))
+	}
+	v.table.SetKeys(keys, u)
 }
 
 // fileIcon marks the programs among a download's files.

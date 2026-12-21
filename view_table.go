@@ -295,6 +295,9 @@ type downloadTable struct {
 	scroll *widget.Scroll
 	side   *sideBar
 	how    settings.Table
+	// clicked says the list's next activation is a single click on a row,
+	// which marks it, and not Enter, which opens it.
+	clicked bool
 	// open is how far each column is there, from hidden to whole.
 	open []*anim.Float
 	// left is how far the columns are scrolled, and barIn how far the bar
@@ -955,11 +958,34 @@ func (r *tableRow) Paint(p *paint.Painter, _ gunim.Frame, _ geom.Size, kids guni
 }
 
 // Handle implements [gunim.Handler].
+// A click marks the row and a double click opens it: the list hears the
+// first click, and the row takes the second.
 func (r *tableRow) Handle(e input.Event, u *gunim.UI) bool {
-	if e, ok := e.(input.Scroll); ok {
+	switch e := e.(type) {
+	case input.Scroll:
 		return r.t.wheel(e, u)
+	case input.PointerDown:
+		if e.Button != input.ButtonPrimary {
+			return false
+		}
+		if e.Clicks >= 2 {
+			r.t.clicked = false
+			u.Send(r.t, OpenDetails{Hash: r.item.Hash})
+			return true
+		}
+		r.t.clicked = true
 	}
 	return false
+}
+
+// activate marks the row k clicked, and opens it for Enter.
+func (t *downloadTable) activate(k widget.Key, u *gunim.UI) gunim.Intent {
+	if t.clicked {
+		t.clicked = false
+		t.list.SetSelected(k, u)
+		return nil
+	}
+	return OpenDetails{Hash: string(k)}
 }
 
 // Access implements [gunim.Accessible].

@@ -90,7 +90,7 @@ func newDownloads() *downloadsView {
 	addRow.Cross = widget.CrossCenter
 
 	v.table = newDownloadTable(func(how settings.Table, u *gunim.UI) { v.arrange(how, u) })
-	v.table.list.OnActivate = func(k widget.Key, _ *gunim.UI) gunim.Intent { return OpenDetails{Hash: string(k)} }
+	v.table.list.OnActivate = v.table.activate
 	v.none = widget.NewLabel("")
 	v.none.Color, v.none.Align, v.none.Fades = faintInk, 1, true
 	v.empty = widget.NewFold(widget.NewPad(v.none), true)

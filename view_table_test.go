@@ -243,3 +243,67 @@ func TestHideColumns(t *testing.T) {
 		}
 	}
 }
+
+// A click on a download marks it, and a double click or Enter opens it.
+func TestClickMarksDownload(t *testing.T) {
+	a := testApp()
+	a.vpn, a.shown = PhaseDone, tableDownloads()
+	a.cold = true
+	w := gunimtest.New(t, geom.Sz(1000, 700), widget.NewSurface())
+	w.PaintWhenLooked(false)
+	var v *downloadsView
+	gunim.RegisterView(w, "downloads", func(s MainState) *downloadsView { v = newDownloads(); return v }, (*downloadsView).show)
+	c := w.Client()
+	_ = c.Mount(gunim.Root, "downloads", "downloads", a.mainState())
+	run := func() {
+		for range 40 {
+			w.Frame(time.Second / 60)
+		}
+	}
+	run()
+	opened := func() (out []string) {
+		for {
+			select {
+			case e := <-c.Intents():
+				if o, ok := e.Intent.(OpenDetails); ok {
+					out = append(out, o.Hash)
+				}
+			default:
+				return out
+			}
+		}
+	}
+	at := func(hash string) geom.Point {
+		t.Helper()
+		r, ok := widget.RowOf[*tableRow](v.table.list, widget.Key(hash))
+		if !ok {
+			t.Fatalf("no row for %s", hash)
+		}
+		n := find(w.Access().Root, r.Access().Name)
+		if n == nil {
+			t.Fatalf("row %s isn't in the window", hash)
+		}
+		// Left of the middle, on the name and not on a button.
+		return geom.Pt(n.Bounds.Min.X+60, n.Bounds.Center().Y)
+	}
+	click := func(p geom.Point, clicks int) {
+		w.Input(input.PointerDown{Pos: p, Clicks: clicks, Button: input.ButtonPrimary, Time: time.Now()})
+		w.Input(input.PointerUp{Pos: p, Button: input.ButtonPrimary, Time: time.Now()})
+		run()
+	}
+	click(at("bb"), 1)
+	if got := opened(); len(got) != 0 || v.table.list.Selected() != "bb" {
+		t.Errorf("a click opened %v and marked %q", got, v.table.list.Selected())
+	}
+	p := at("cc")
+	click(p, 1)
+	click(p, 2)
+	if got := opened(); fmt.Sprint(got) != "[cc]" || v.table.list.Selected() != "cc" {
+		t.Errorf("a double click opened %v and marked %q", got, v.table.list.Selected())
+	}
+	w.Input(input.KeyPress{Key: input.KeyEnter, Time: time.Now()})
+	run()
+	if got := opened(); fmt.Sprint(got) != "[cc]" {
+		t.Errorf("Enter opened %v", got)
+	}
+}
